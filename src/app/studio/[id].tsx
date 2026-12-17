@@ -1,35 +1,46 @@
 import { Feather } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useToast } from '@/components/feedback/Toast';
 import { useProjectActions } from '@/components/projects/useProjectActions';
-import { ProductStage } from '@/components/stage/ProductStage';
-import { AppText, Badge, Button, Card, EmptyState, IconButton, Screen, SectionHeader } from '@/components/ui';
+import { DOF_SUPPORTED } from '@/components/studio/engine/DepthOfField';
+import { QUALITY } from '@/components/studio/engine/quality';
+import { Viewport } from '@/components/studio/engine/Viewport';
+import { AnimatePanel } from '@/components/studio/panels/AnimatePanel';
+import { CameraPanel } from '@/components/studio/panels/CameraPanel';
+import { LightingPanel } from '@/components/studio/panels/LightingPanel';
+import { MaterialPanel } from '@/components/studio/panels/MaterialPanel';
+import { ProductPanel } from '@/components/studio/panels/ProductPanel';
+import { AmbientBackground, AppText, Badge, Button, Dialog, EmptyState, IconButton, Screen } from '@/components/ui';
 import { usePreferences } from '@/features/preferences/PreferencesProvider';
 import { useProject, useProjects } from '@/features/projects/ProjectsProvider';
-import { errorMessage } from '@/lib/errors';
-import { PLANNED_CAPABILITIES } from '@/features/roadmap';
+import type { Project } from '@/features/projects/types';
+import type { GpuCapabilities } from '@/features/studio/engine';
+import { CAMERA_ANGLES } from '@/features/studio/presets';
+import { usePlayerState, useStudioDocument } from '@/features/studio/useStudioDocument';
 import { useHaptics } from '@/hooks/useHaptics';
 import { useImagePicker, type ImageSource } from '@/hooks/useImagePicker';
-import { formatRelative, statusLabel } from '@/lib/format';
-import { colors, layout, radii, spacing } from '@/theme';
+import { errorMessage } from '@/lib/errors';
+import { colors, radii, spacing } from '@/theme';
 
-export default function Studio() {
+type Tab = 'product' | 'material' | 'lighting' | 'camera' | 'animate';
+const TABS: { key: Tab; label: string; icon: keyof typeof Feather.glyphMap }[] = [
+  { key: 'product', label: 'Product', icon: 'box' },
+  { key: 'material', label: 'Material', icon: 'layers' },
+  { key: 'lighting', label: 'Light', icon: 'sun' },
+  { key: 'camera', label: 'Camera', icon: 'aperture' },
+  { key: 'animate', label: 'Animate', icon: 'film' },
+];
+
+const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+export default function StudioRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const project = useProject(id);
-  const { isLoading, setSourceImage, storage } = useProjects();
-  const { prefs, update } = usePreferences();
-  const { width } = useWindowDimensions();
-  const toast = useToast();
-  const haptics = useHaptics();
-  const picker = useImagePicker();
-  const [uploading, setUploading] = useState(false);
-  const actions = useProjectActions({ showOpen: false, onDeleted: () => (router.canGoBack() ? router.back() : router.replace('/')) });
-
-  const stageHeight = Math.round(Math.min(width, layout.maxContentWidth) * 1.05);
+  const { isLoading } = useProjects();
 
   if (!project) {
     return (
@@ -47,8 +58,65 @@ export default function Studio() {
       </Screen>
     );
   }
+  return <StudioEditor key={project.id} project={project} />;
+}
 
-  const choose = async (source: ImageSource) => {
+function StudioEditor({ project }: { project: Project }) {
+  const { setSourceImage, saveScene, storage } = useProjects();
+  const { prefs } = usePreferences();
+  const toast = useToast();
+  const haptics = useHaptics();
+  const picker = useImagePicker();
+  const { width, height } = useWindowDimensions();
+  const [uploading, setUploading] = useState(false);
+  const [tab, setTab] = useState<Tab>('product');
+  const [caps, setCaps] = useState<GpuCapabilities | null>(null);
+  const [leaveAction, setLeaveAction] = useState<null | (() => void)>(null);
+  const actions = useProjectActions({ showOpen: false, onDeleted: goBack });
+
+  const studio = useStudioDocument(project, {
+    autoRotateDefault: prefs.autoRotateStage,
+    save: (scene) => saveScene(project.id, scene),
+  });
+  const { engine, doc } = studio;
+  const { playing } = usePlayerState(engine);
+  const hasTimeline = doc.animation.keyframes.length >= 2;
+  const quality = QUALITY[prefs.renderQuality];
+
+  const save = useCallback(async () => {
+    try {
+      await studio.save();
+      haptics.success();
+      toast.show(storage === 'cloud' ? 'Scene saved to cloud' : 'Scene saved');
+      return true;
+    } catch (e) {
+      toast.show(errorMessage(e), 'error');
+      return false;
+    }
+  }, [studio, haptics, toast, storage]);
+
+  usePreventRemove(studio.dirty, ({ repeat }) => setLeaveAction(() => repeat));
+
+  // Keyboard shortcuts in the browser: ⌘/Ctrl+Z, ⇧⌘Z / Ctrl+Y, ⌘/Ctrl+S.
+  const { undo, redo } = studio;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) undo();
+      else if ((k === 'z' && e.shiftKey) || k === 'y') redo();
+      else if (k === 's') void save();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo, save]);
+
+  const pick = async (source: ImageSource) => {
     const result = await picker.pick(source);
     if (!result.image) {
       if (result.error) {
@@ -69,198 +137,158 @@ export default function Studio() {
     }
   };
 
-  const hasPhoto = !!project.sourceImageUri;
+  const wide = width >= 900;
+  const viewportHeight = wide ? undefined : Math.round(Math.min(width * 1.0, height * 0.46));
+  const envSupported = caps?.floatRenderTargets ?? false;
+  const transmissionSupported = quality.transmission && envSupported;
 
-  return (
-    <Screen edges={['top', 'bottom']}>
-      <View style={styles.topBar}>
-        <IconButton icon="chevron-left" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} testID="studio-back" />
-        <Pressable
-          style={styles.titleWrap}
-          onPress={() => actions.startRename(project)}
-          accessibilityRole="button"
-          accessibilityLabel={`Project name ${project.name}. Tap to rename.`}
-          testID="studio-title"
-        >
-          <AppText variant="subheading" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {project.name}
-          </AppText>
-          <Feather name="edit-2" size={13} color={colors.textMuted} />
-        </Pressable>
-        <IconButton icon="more-horizontal" accessibilityLabel="Project actions" onPress={() => actions.open(project)} testID="studio-more" />
-      </View>
-
-      <Animated.View entering={FadeInDown.duration(400)}>
-        <ProductStage uri={project.sourceImageUri} autoRotate={prefs.autoRotateStage} height={stageHeight} />
-        <View style={styles.stageOverlayTop} pointerEvents="none">
-          <Badge label="Photo preview" tone="neutral" />
-        </View>
-        {uploading ? (
-          <View style={[StyleSheet.absoluteFill, styles.uploading]}>
-            <ActivityIndicator color={colors.cyan} />
-            <AppText variant="caption" tone="secondary">
-              {storage === 'cloud' ? 'Uploading photo…' : 'Saving photo…'}
-            </AppText>
-          </View>
-        ) : null}
-      </Animated.View>
-
-      <View style={styles.controls}>
-        <Chip
-          icon="rotate-cw"
-          label="Auto-rotate"
-          active={prefs.autoRotateStage}
-          onPress={() => update({ autoRotateStage: !prefs.autoRotateStage })}
-          testID="studio-autorotate"
+  const panel = (
+    <View style={{ paddingBottom: spacing.xxl }}>
+      {tab === 'product' ? <ProductPanel studio={studio} hasPhoto={!!project.sourceImageUri} busy={uploading || picker.busy} onPick={pick} /> : null}
+      {tab === 'material' ? <MaterialPanel studio={studio} transmissionSupported={transmissionSupported} /> : null}
+      {tab === 'lighting' ? <LightingPanel studio={studio} environmentSupported={caps ? envSupported : true} /> : null}
+      {tab === 'camera' ? (
+        <CameraPanel
+          studio={studio}
+          dofSupported={DOF_SUPPORTED && envSupported}
+          dofReason={DOF_SUPPORTED ? 'Not supported by this GPU; saved with the scene' : 'Saved with the scene; renders in the web studio (native depth of field is not available yet)'}
         />
-        <AppText variant="caption" tone="muted" style={{ flexShrink: 1 }}>
-          Drag the stage to spin
-        </AppText>
-      </View>
+      ) : null}
+      {tab === 'animate' ? <AnimatePanel studio={studio} /> : null}
+    </View>
+  );
 
-      <Animated.View entering={FadeInDown.delay(80).duration(400)} style={styles.section}>
-        {hasPhoto ? (
-          <View style={styles.row}>
-            <Button
-              testID="studio-replace-photo"
-              label="Replace photo"
-              icon="image"
-              variant="secondary"
-              size="md"
-              disabled={uploading || picker.busy}
-              onPress={() => choose('library')}
-              style={{ flex: 1 }}
-            />
-            {Platform.OS !== 'web' ? (
-              <Button label="Camera" icon="camera" variant="secondary" size="md" disabled={uploading || picker.busy} onPress={() => choose('camera')} style={{ flex: 1 }} />
+  return (
+    <View style={styles.root}>
+      <AmbientBackground />
+      <SafeAreaView edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.header}>
+          <IconButton icon="chevron-left" accessibilityLabel="Back" onPress={goBack} testID="studio-back" />
+          <Pressable style={styles.titleWrap} onPress={() => actions.startRename(project)} accessibilityRole="button" accessibilityLabel={`Project name ${project.name}. Tap to rename.`} testID="studio-title">
+            <AppText variant="subheading" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {project.name}
+            </AppText>
+            {studio.dirty ? <View style={styles.dirtyDot} accessibilityLabel="Unsaved changes" /> : null}
+          </Pressable>
+          <IconButton icon="corner-up-left" accessibilityLabel="Undo" size={36} tone="plain" disabled={!studio.canUndo} onPress={studio.undo} testID="studio-undo" />
+          <IconButton icon="corner-up-right" accessibilityLabel="Redo" size={36} tone="plain" disabled={!studio.canRedo} onPress={studio.redo} testID="studio-redo" />
+          <Button label={studio.dirty ? 'Save' : 'Saved'} size="sm" variant={studio.dirty ? 'primary' : 'secondary'} loading={studio.saving} disabled={!studio.dirty} onPress={() => void save()} style={styles.save} testID="studio-save" />
+          <IconButton icon="more-horizontal" accessibilityLabel="Project actions" size={36} tone="plain" onPress={() => actions.open(project)} testID="studio-more" />
+        </View>
+
+        <View style={[styles.body, wide && styles.bodyWide]}>
+          <View style={[styles.viewportFrame, wide ? styles.viewportWide : { height: viewportHeight }]}>
+            <Viewport engine={engine} doc={doc} photoUri={project.sourceImageUri} quality={prefs.renderQuality} onCapabilities={setCaps} onViewChanged={studio.markViewChanged} />
+            <View style={styles.overlayTop} pointerEvents="box-none">
+              <Badge label={hasTimeline ? `${doc.animation.keyframes.length} keyframes` : doc.animation.autoRotate ? 'Turntable' : 'Free camera'} tone="neutral" />
+              <View style={styles.overlayButtons}>
+                {hasTimeline ? (
+                  <IconButton
+                    icon={playing ? 'pause' : 'play'}
+                    accessibilityLabel={playing ? 'Pause animation' : 'Play animation'}
+                    size={38}
+                    onPress={() => {
+                      engine.player.toggle();
+                      engine.requestFrame();
+                    }}
+                    testID="viewport-play"
+                  />
+                ) : null}
+                <IconButton
+                  icon="maximize"
+                  accessibilityLabel="Reset view"
+                  size={38}
+                  onPress={() => {
+                    engine.goTo(CAMERA_ANGLES.hero.view);
+                    studio.markViewChanged();
+                  }}
+                  testID="viewport-reset"
+                />
+              </View>
+            </View>
+            {uploading ? (
+              <View style={[StyleSheet.absoluteFill, styles.uploading]}>
+                <ActivityIndicator color={colors.cyan} />
+                <AppText variant="caption" tone="secondary">
+                  {storage === 'cloud' ? 'Uploading photo…' : 'Saving photo…'}
+                </AppText>
+              </View>
             ) : null}
           </View>
-        ) : (
-          <Card style={{ gap: spacing.md }}>
-            <View style={{ gap: 4 }}>
-              <AppText variant="subheading">Add your product photo</AppText>
-              <AppText variant="caption" tone="secondary">
-                It appears on the turntable above and becomes the source for future 3D generation.
-              </AppText>
+
+          <View style={wide ? styles.panelWide : styles.panelCol}>
+            <View style={styles.tabs} accessibilityRole="tablist">
+              {TABS.map((t) => {
+                const active = t.key === tab;
+                return (
+                  <Pressable key={t.key} onPress={() => setTab(t.key)} style={[styles.tab, active && styles.tabActive]} accessibilityRole="tab" aria-selected={active} accessibilityLabel={t.label} testID={`tab-${t.key}`}>
+                    <Feather name={t.icon} size={16} color={active ? colors.text : colors.textMuted} />
+                    <AppText variant="caption" tone={active ? 'primary' : 'muted'} numberOfLines={1}>
+                      {t.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
             </View>
-            <Button testID="studio-upload-photo" label="Upload photo" icon="upload" loading={uploading} disabled={picker.busy} onPress={() => choose('library')} />
-            {Platform.OS !== 'web' ? (
-              <Button label="Take a photo" icon="camera" variant="secondary" size="md" disabled={uploading || picker.busy} onPress={() => choose('camera')} />
-            ) : null}
-          </Card>
-        )}
-      </Animated.View>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.panel} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {panel}
+            </ScrollView>
+          </View>
+        </View>
+      </SafeAreaView>
 
-      <Animated.View entering={FadeInDown.delay(140).duration(400)} style={styles.section}>
-        <SectionHeader title="Generate" />
-        <Card padded={false}>
-          {PLANNED_CAPABILITIES.map((c, i) => (
-            <View
-              key={c.key}
-              style={[styles.tool, i > 0 && styles.toolDivider]}
-              accessible
-              accessibilityState={{ disabled: true }}
-              accessibilityLabel={`${c.title}. Not available yet, planned for a future release.`}
-            >
-              <View style={styles.toolIcon}>
-                <Feather name={c.icon} size={18} color={colors.textMuted} />
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <AppText variant="bodyMedium" tone="secondary">
-                  {c.title}
-                </AppText>
-                <AppText variant="caption" tone="muted" numberOfLines={2}>
-                  {c.description}
-                </AppText>
-              </View>
-              <Badge label="Planned" tone="accent" />
-            </View>
-          ))}
-        </Card>
-        <AppText variant="caption" tone="muted" style={{ marginTop: spacing.xs }}>
-          The stage shows your photo on a 3D card. Generating a true 3D model arrives in a later phase.
-        </AppText>
-      </Animated.View>
-
-      <Animated.View entering={FadeInDown.delay(200).duration(400)} style={styles.section}>
-        <SectionHeader title="Details" />
-        <Card style={{ gap: spacing.sm }}>
-          <Detail label="Status" value={statusLabel(project.status)} />
-          <Detail label="Saved to" value={storage === 'cloud' ? 'Cloud (Supabase)' : 'This device'} />
-          <Detail label="Created" value={formatRelative(project.createdAt)} />
-          <Detail label="Last edited" value={formatRelative(project.updatedAt)} />
-        </Card>
-      </Animated.View>
-
+      <Dialog visible={!!leaveAction} onClose={() => setLeaveAction(null)} title="Save changes?" message="Your scene has unsaved changes." testID="unsaved-dialog">
+        <View style={{ gap: spacing.sm }}>
+          <Button
+            label="Save and leave"
+            size="md"
+            loading={studio.saving}
+            onPress={async () => {
+              const leave = leaveAction;
+              if (await save()) {
+                setLeaveAction(null);
+                // Let the cleared dirty flag release the navigation guard first.
+                setTimeout(() => leave?.(), 0);
+              }
+            }}
+            testID="unsaved-save"
+          />
+          <Button
+            label="Discard changes"
+            size="md"
+            variant="danger"
+            onPress={() => {
+              const leave = leaveAction;
+              setLeaveAction(null);
+              leave?.();
+            }}
+            testID="unsaved-discard"
+          />
+          <Button label="Keep editing" size="md" variant="secondary" onPress={() => setLeaveAction(null)} />
+        </View>
+      </Dialog>
       {actions.element}
-    </Screen>
-  );
-}
-
-function Chip({ icon, label, active, onPress, testID }: { icon: keyof typeof Feather.glyphMap; label: string; active: boolean; onPress: () => void; testID?: string }) {
-  return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: active }}
-      accessibilityLabel={label}
-      style={[styles.chip, active && styles.chipActive]}
-    >
-      <Feather name={icon} size={14} color={active ? colors.cyan : colors.textMuted} />
-      <AppText variant="caption" tone={active ? 'primary' : 'muted'}>
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
-function Detail({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.detail}>
-      <AppText variant="caption" tone="muted">
-        {label}
-      </AppText>
-      <AppText variant="caption">{value}</AppText>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  titleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  stageOverlayTop: { position: 'absolute', top: spacing.md, left: spacing.md },
-  uploading: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    backgroundColor: 'rgba(7,7,11,0.6)',
-    borderRadius: radii.xl,
-  },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm, gap: spacing.sm },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    height: 34,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipActive: { borderColor: 'rgba(63,216,242,0.35)', backgroundColor: colors.cyanSoft },
-  section: { marginTop: spacing.xl },
-  row: { flexDirection: 'row', gap: spacing.sm },
-  tool: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, opacity: 0.85 },
-  toolDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderStrong },
-  toolIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.sm,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detail: { flexDirection: 'row', justifyContent: 'space-between' },
+  root: { flex: 1, backgroundColor: 'transparent' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  titleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.xs, minHeight: 44 },
+  dirtyDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.cyan },
+  save: { minWidth: 66, paddingHorizontal: spacing.xs },
+  body: { flex: 1 },
+  bodyWide: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  viewportFrame: { marginHorizontal: spacing.sm, borderRadius: radii.xl, overflow: 'hidden', borderWidth: 1, borderColor: colors.border },
+  viewportWide: { flex: 1, minWidth: 0, marginHorizontal: 0 },
+  overlayTop: { position: 'absolute', top: spacing.sm, left: spacing.sm, right: spacing.sm, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  overlayButtons: { flexDirection: 'row', gap: spacing.xs },
+  uploading: { alignItems: 'center', justifyContent: 'center', gap: spacing.xs, backgroundColor: 'rgba(7,7,11,0.6)' },
+  panelCol: { flex: 1 },
+  panelWide: { width: 380, flexShrink: 0 },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: spacing.sm, marginTop: spacing.sm, padding: 4, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  tab: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 7, borderRadius: radii.md },
+  tabActive: { backgroundColor: 'rgba(139,108,255,0.22)' },
+  panel: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
 });

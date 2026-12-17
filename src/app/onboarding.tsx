@@ -35,16 +35,16 @@ const SLIDES: Slide[] = [
   {
     key: 'stage',
     icon: 'rotate-cw',
-    eyebrow: 'Studio preview',
+    eyebrow: '3D studio',
     title: 'Spin it.\nLight it. Frame it.',
-    body: 'Preview your photo on a lit 3D turntable you can rotate with a finger — a first look at your product in motion.',
+    body: 'Orbit, zoom and light your product in real time. Choose metal, glass or fabric finishes and animate cinematic camera moves.',
   },
   {
     key: 'roadmap',
     icon: 'zap',
     eyebrow: 'What’s coming',
     title: 'From photo to\ncinematic ad.',
-    body: 'AI-generated 3D models, camera-moving animations and ad-ready video exports are on the way. We’ll unlock them in upcoming releases.',
+    body: 'AI-generated 3D models from a single photo and ad-ready video exports are on the way. We’ll unlock them in upcoming releases.',
   },
 ];
 

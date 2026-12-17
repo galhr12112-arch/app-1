@@ -9,7 +9,7 @@ module.exports = defineConfig([
   },
   {
     // React Three Fiber elements (<mesh>, <meshStandardMaterial>, …) take Three.js props, not DOM props.
-    files: ['src/components/stage/**/*.tsx'],
+    files: ['src/components/studio/**/*.tsx'],
     rules: { 'react/no-unknown-property': 'off' },
   },
 ]);

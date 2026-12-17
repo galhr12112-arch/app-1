@@ -19,11 +19,12 @@ interface ProjectRow {
   name: string;
   status: ProjectStatus;
   source_image_path: string | null;
+  scene: unknown;
   created_at: string;
   updated_at: string;
 }
 
-const COLUMNS = 'id,user_id,name,status,source_image_path,created_at,updated_at';
+const COLUMNS = 'id,user_id,name,status,source_image_path,scene,created_at,updated_at';
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
 /** Lists are re-fetched (and URLs re-signed) this often, comfortably before the TTL. */
 export const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000;
@@ -60,6 +61,7 @@ export class CloudProjectRepository implements ProjectRepository {
       status: r.status,
       sourceImagePath: r.source_image_path,
       sourceImageUri: r.source_image_path ? (urls.get(r.source_image_path) ?? null) : null,
+      scene: r.scene ?? null,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
@@ -145,6 +147,17 @@ export class CloudProjectRepository implements ProjectRepository {
     }
     const previous = (existing as { source_image_path: string | null } | null)?.source_image_path;
     if (previous && previous !== path) await this.bucket.remove([previous]);
+    return this.one(data as ProjectRow);
+  }
+
+  async saveScene(id: string, scene: unknown): Promise<Project> {
+    const { data, error } = await this.client
+      .from('projects')
+      .update({ scene })
+      .eq('id', id)
+      .select(COLUMNS)
+      .single();
+    if (error) throw error;
     return this.one(data as ProjectRow);
   }
 

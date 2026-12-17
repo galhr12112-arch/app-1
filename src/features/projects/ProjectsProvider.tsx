@@ -18,6 +18,7 @@ interface ProjectsContextValue {
   create(input: CreateProjectInput): Promise<Project>;
   rename(id: string, name: string): Promise<Project>;
   setSourceImage(id: string, image: PickedImage): Promise<Project>;
+  saveScene(id: string, scene: unknown): Promise<Project>;
   remove(id: string): Promise<void>;
   removeAll(): Promise<void>;
 }
@@ -126,6 +127,11 @@ function ProjectsStore({ enabled, userId, children }: { enabled: boolean; userId
       },
       async setSourceImage(id, image) {
         const p = await requireRepo().setSourceImage(id, image);
+        upsert(p);
+        return p;
+      },
+      async saveScene(id, scene) {
+        const p = await requireRepo().saveScene(id, scene);
         upsert(p);
         return p;
       },

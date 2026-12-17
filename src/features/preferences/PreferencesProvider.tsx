@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { RenderQuality } from '@/features/studio/types';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 const PREFS_KEY = 'spin3d.prefs.v1';
@@ -7,12 +8,15 @@ export interface Preferences {
   onboardingComplete: boolean;
   hapticsEnabled: boolean;
   autoRotateStage: boolean;
+  /** 3D viewport quality: trades resolution, shadow detail and glass refraction for battery/thermal headroom. */
+  renderQuality: RenderQuality;
 }
 
 const DEFAULTS: Preferences = {
   onboardingComplete: false,
   hapticsEnabled: true,
   autoRotateStage: true,
+  renderQuality: 'balanced',
 };
 
 interface PreferencesContextValue {

@@ -98,4 +98,16 @@ describe('LocalProjectRepository', () => {
     await repo.removeAll();
     expect(await repo.list()).toEqual([]);
   });
+
+  it('saves a scene document with the project', async () => {
+    const repo = new LocalProjectRepository();
+    const p = await repo.create({ name: 'Scene' });
+    expect(p.scene).toBeNull();
+    const scene = { version: 1, material: { preset: 'metal' } };
+    const saved = await repo.saveScene(p.id, scene);
+    expect(saved.scene).toEqual(scene);
+    const reloaded = (await new LocalProjectRepository().list()).find((x) => x.id === p.id);
+    expect(reloaded?.scene).toEqual(scene);
+    await expect(repo.saveScene('missing', scene)).rejects.toThrow();
+  });
 });

@@ -17,7 +17,7 @@ export interface ButtonProps {
   icon?: keyof typeof Feather.glyphMap;
   loading?: boolean;
   disabled?: boolean;
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
   style?: StyleProp<ViewStyle>;
   testID?: string;
   accessibilityHint?: string;
@@ -36,7 +36,7 @@ export function Button({
   accessibilityHint,
 }: ButtonProps) {
   const haptics = useHaptics();
-  const height = size === 'lg' ? 56 : 46;
+  const height = size === 'lg' ? 56 : size === 'md' ? 46 : 36;
   const fg = variant === 'primary' ? '#FFFFFF' : variant === 'danger' ? colors.danger : colors.text;
 
   const content = (

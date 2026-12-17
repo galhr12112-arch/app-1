@@ -113,7 +113,7 @@ export default function Dashboard() {
             <EmptyState
               icon="image"
               title={isLoading ? 'Loading…' : 'No projects yet'}
-              message="Create your first project and add a product photo to see it on the 3D stage."
+              message="Create your first project and add a product photo to bring it into the 3D studio."
             />
           </Card>
         ) : (

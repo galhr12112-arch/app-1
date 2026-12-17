@@ -13,6 +13,8 @@ export interface Project {
   sourceImagePath: string | null;
   /** URI that can be rendered right now (file://, data:, or a signed https URL). */
   sourceImageUri: string | null;
+  /** Saved studio scene (untrusted JSON; validate with parseScene before use). */
+  scene: unknown;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +38,8 @@ export interface ProjectRepository {
   create(input: CreateProjectInput): Promise<Project>;
   rename(id: string, name: string): Promise<Project>;
   setSourceImage(id: string, image: PickedImage): Promise<Project>;
+  /** Persists the studio scene document for a project. */
+  saveScene(id: string, scene: unknown): Promise<Project>;
   remove(id: string): Promise<void>;
   /** Removes every project owned by the current user/device. */
   removeAll(): Promise<void>;

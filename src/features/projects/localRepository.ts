@@ -48,7 +48,7 @@ export class LocalProjectRepository implements ProjectRepository {
   }
 
   private hydrate(p: StoredProject): Project {
-    return { ...p, sourceImageUri: resolveImageUri(p.sourceImagePath) };
+    return { ...p, scene: p.scene ?? null, sourceImageUri: resolveImageUri(p.sourceImagePath) };
   }
 
   async list(): Promise<Project[]> {
@@ -66,6 +66,7 @@ export class LocalProjectRepository implements ProjectRepository {
         name: input.name,
         status: sourceImagePath ? 'photo_added' : 'draft',
         sourceImagePath,
+        scene: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -83,6 +84,10 @@ export class LocalProjectRepository implements ProjectRepository {
       sourceImagePath: await saveProjectImage(id, image),
       status: 'photo_added',
     }));
+  }
+
+  saveScene(id: string, scene: unknown): Promise<Project> {
+    return this.update(id, async (p) => ({ ...p, scene }));
   }
 
   private update(id: string, fn: (p: StoredProject) => Promise<StoredProject>): Promise<Project> {

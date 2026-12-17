@@ -7,6 +7,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { useToast } from '@/components/feedback/Toast';
+import { QUALITY_LABELS } from '@/components/studio/engine/quality';
 import { TAB_BAR_SPACE } from '@/components/navigation/TabBar';
 import { AppText, Badge, ConfirmDialog, Screen, SectionHeader, Toggle } from '@/components/ui';
 import { useAuth } from '@/features/auth/AuthProvider';
@@ -16,6 +17,7 @@ import { errorMessage } from '@/lib/errors';
 import { colors, gradients, radii, spacing } from '@/theme';
 
 type Confirm = 'signOut' | 'deleteAll' | null;
+const RENDER_QUALITIES = ['performance', 'balanced', 'high'] as const;
 
 export default function Profile() {
   const { session, signOut, cloudAvailable } = useAuth();
@@ -78,16 +80,43 @@ export default function Profile() {
         />
         <Row
           icon="rotate-cw"
-          label="Auto-rotate 3D stage"
+          label="Auto-rotate new scenes"
+          detail="Turntable default for scenes you haven't saved yet"
           right={
             <Toggle
               testID="pref-autorotate"
               value={prefs.autoRotateStage}
               onValueChange={(v) => update({ autoRotateStage: v })}
-              accessibilityLabel="Auto-rotate 3D stage"
+              accessibilityLabel="Auto-rotate new scenes"
             />
           }
         />
+      </Section>
+
+      <Section title="Render quality" delay={100}>
+        <View style={styles.quality} accessibilityRole="radiogroup">
+          {RENDER_QUALITIES.map((q) => {
+            const active = prefs.renderQuality === q;
+            return (
+              <Pressable
+                key={q}
+                testID={`quality-${q}`}
+                onPress={() => update({ renderQuality: q })}
+                accessibilityRole="radio"
+                aria-checked={active}
+                accessibilityLabel={`${QUALITY_LABELS[q].label}. ${QUALITY_LABELS[q].description}`}
+                style={[styles.qualityOption, active && styles.qualityActive]}
+              >
+                <AppText variant="bodyMedium" tone={active ? 'primary' : 'secondary'}>
+                  {QUALITY_LABELS[q].label}
+                </AppText>
+                <AppText variant="caption" tone="muted">
+                  {QUALITY_LABELS[q].description}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
       </Section>
 
       <Section title="Account" delay={120}>
@@ -209,6 +238,9 @@ function Row({
 }
 
 const styles = StyleSheet.create({
+  quality: { gap: spacing.xs, padding: spacing.sm },
+  qualityOption: { gap: 2, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border },
+  qualityActive: { borderColor: 'rgba(63,216,242,0.45)', backgroundColor: colors.cyanSoft },
   account: {
     flexDirection: 'row',
     alignItems: 'center',

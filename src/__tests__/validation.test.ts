@@ -13,6 +13,7 @@ const p = (name: string, createdAt: string, updatedAt: string): Project => ({
   status: 'draft',
   sourceImagePath: null,
   sourceImageUri: null,
+  scene: null,
   createdAt,
   updatedAt,
 });
