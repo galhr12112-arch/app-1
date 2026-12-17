@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "SPIN3D",
+    "slug": "spin3d",
+    "scheme": "spin3d",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07070B",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.spin3d.studio"
+    },
+    "android": {
+      "package": "app.spin3d.studio",
+      "adaptiveIcon": {
+        "backgroundColor": "#07070B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-image",
+      "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#07070B"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SPIN3D uses your photo library so you can choose the product photo for a project.",
+          "cameraPermission": "SPIN3D uses the camera so you can photograph a product for a project.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
