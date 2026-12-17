@@ -31,7 +31,7 @@ export const MATERIAL_PRESETS: Record<MaterialPreset, { label: string; settings:
 
 export const MATERIAL_ORDER: MaterialPreset[] = ['metal', 'glass', 'plastic', 'fabric', 'glossy', 'matte'];
 
-export const LIGHTING_PRESETS: Record<LightingPreset, { label: string; settings: Omit<LightingSettings, 'preset' | 'shadows'> }> = {
+export const LIGHTING_PRESETS: Record<LightingPreset, { label: string; settings: Omit<LightingSettings, 'preset' | 'shadows' | 'backgroundTop'> }> = {
   softbox: {
     label: 'Softbox',
     settings: {

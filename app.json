@@ -46,6 +46,16 @@
           "cameraPermission": "SPIN3D uses the camera so you can photograph a product for a project.",
           "microphonePermission": false
         }
+      ],
+      "expo-video",
+      "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "SPIN3D saves the product videos you export to your photo library.",
+          "savePhotosPermission": "SPIN3D saves the product videos you export to your photo library.",
+          "isAccessMediaLocationEnabled": false
+        }
       ]
     ],
     "experiments": {

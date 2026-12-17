@@ -4,17 +4,33 @@
  * and validated on load (see parseScene in scene.ts).
  */
 
-export type ProductForm = 'card' | 'box' | 'bottle' | 'can' | 'sphere';
+export type ProductForm = 'card' | 'box' | 'bottle' | 'can' | 'sphere' | 'model';
 export type MaterialPreset = 'metal' | 'glass' | 'plastic' | 'fabric' | 'glossy' | 'matte';
 export type LightingPreset = 'softbox' | 'dramatic' | 'golden' | 'cool' | 'highkey' | 'noir';
 export type CameraAngle = 'hero' | 'front' | 'side' | 'top' | 'closeup' | 'low';
 export type Easing = 'linear' | 'easeInOut' | 'smooth';
 export type RenderQuality = 'performance' | 'balanced' | 'high';
 
+/** Placement and look of an imported / AI-generated GLB model. */
+export interface ModelSettings {
+  /** Id of the model in the project's assets (see features/projects/assets.ts). */
+  assetId: string;
+  /** Keep the model's own PBR materials, or replace them with the studio material (keeping its texture). */
+  materialMode: 'original' | 'studio';
+  /** Multiplier on the auto-fitted size. */
+  scale: number; // 0.4–2.5
+  /** Rotation offset so the product faces the camera, degrees. */
+  yaw: number; // -180–180
+  /** Vertical offset in scene units. */
+  lift: number; // -0.5–0.8
+}
+
 export interface ProductSettings {
   form: ProductForm;
   /** Apply the project's product photo to the form (face / label). */
   usePhoto: boolean;
+  /** Set when form is 'model'. */
+  model: ModelSettings | null;
 }
 
 export interface MaterialSettings {
@@ -42,6 +58,8 @@ export interface LightingSettings {
   shadows: boolean;
   shadowOpacity: number; // 0–1
   background: string;
+  /** Top colour of the backdrop gradient (equal to background for a solid backdrop). */
+  backgroundTop: string;
 }
 
 /** Orbit camera expressed around a target point. Angles in degrees, distance in scene units. */

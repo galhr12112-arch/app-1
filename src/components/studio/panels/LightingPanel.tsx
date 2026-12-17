@@ -58,7 +58,8 @@ export function LightingPanel({ studio, environmentSupported }: { studio: Studio
       <Group title="SHADOWS & BACKDROP">
         <ToggleRow label="Soft shadows" value={l.shadows} onChange={toggle('shadows')} testID="toggle-shadows" />
         <Slider label="Shadow strength" value={l.shadowOpacity} min={0} max={1} format={(v) => `${Math.round(v * 100)}%`} disabled={!l.shadows} {...set('shadowOpacity')} />
-        <ColorControl label="Background" value={l.background} swatches={BACKGROUND_SWATCHES} {...set('background')} />
+        <ColorControl label="Backdrop (floor)" value={l.background} swatches={BACKGROUND_SWATCHES} {...set('background')} />
+        <ColorControl label="Backdrop (top)" value={l.backgroundTop} swatches={BACKGROUND_SWATCHES} {...set('backgroundTop')} />
         <Note>Lights and shadows render on the GPU in real time; shadow resolution follows Render quality in Profile.</Note>
       </Group>
     </View>

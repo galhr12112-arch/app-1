@@ -124,16 +124,71 @@ export interface SceneContentProps {
   photoUri: string | null;
   quality: QualityProfile;
   caps: GpuCapabilities;
+  modelUri?: string | null;
+  onModelError?: (message: string) => void;
+  onProductReady?: () => void;
 }
 
-export function SceneContent({ engine, doc, photoUri, quality, caps }: SceneContentProps) {
+const BACKDROP_VERTEX = `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const BACKDROP_FRAGMENT = `
+uniform vec3 bottom;
+uniform vec3 top;
+varying vec3 vDir;
+void main() {
+  float t = smoothstep(-0.15, 0.75, vDir.y);
+  gl_FragColor = vec4(mix(bottom, top, t), 1.0);
+  #include <colorspace_fragment>
+}`;
+
+/** Solid colour, or a vertical studio gradient on a large inverted sphere (works on WebGL and expo-gl). */
+function Backdrop({ bottom, top }: { bottom: string; top: string }) {
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { bottom: { value: new THREE.Color() }, top: { value: new THREE.Color() } },
+        vertexShader: BACKDROP_VERTEX,
+        fragmentShader: BACKDROP_FRAGMENT,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    [],
+  );
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    setGradient(material, bottom, top);
+    invalidate();
+  }, [material, bottom, top, invalidate]);
+  useEffect(() => () => material.dispose(), [material]);
+  if (bottom.toLowerCase() === top.toLowerCase()) return <color attach="background" args={[bottom]} />;
+  return (
+    <>
+      <color attach="background" args={[bottom]} />
+      <mesh material={material} renderOrder={-1} frustumCulled={false}>
+        <sphereGeometry args={[40, 32, 16]} />
+      </mesh>
+    </>
+  );
+}
+
+function setGradient(m: THREE.ShaderMaterial, bottom: string, top: string) {
+  (m.uniforms.bottom.value as THREE.Color).set(bottom);
+  (m.uniforms.top.value as THREE.Color).set(top);
+}
+
+export function SceneContent({ engine, doc, photoUri, quality, caps, modelUri, onModelError, onProductReady }: SceneContentProps) {
   const productRef = useRef<THREE.Group>(null);
   const l = doc.lighting;
   const envSupported = caps.floatRenderTargets;
   const envActive = envSupported && l.environment;
   return (
     <>
-      <color attach="background" args={[l.background]} />
+      <Backdrop bottom={l.background} top={l.backgroundTop} />
       <fog attach="fog" args={[l.background, 9, 22]} />
       <Exposure value={l.exposure} />
       <EnvironmentLighting enabled={l.environment} intensity={l.environmentIntensity} supported={envSupported} />
@@ -145,6 +200,10 @@ export function SceneContent({ engine, doc, photoUri, quality, caps }: SceneCont
         allowTransmission={quality.transmission && caps.floatRenderTargets}
         detail={quality.geometryDetail}
         groupRef={productRef}
+        modelUri={modelUri}
+        modelSettings={doc.product.model}
+        onModelError={onModelError}
+        onProductReady={onProductReady}
       />
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[30, 30]} />

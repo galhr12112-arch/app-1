@@ -1,5 +1,7 @@
 import { Feather } from '@expo/vector-icons';
-import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
+import * as DocumentPicker from 'expo-document-picker';
+import { router, useFocusEffect, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,28 +14,40 @@ import { Viewport } from '@/components/studio/engine/Viewport';
 import { AnimatePanel } from '@/components/studio/panels/AnimatePanel';
 import { CameraPanel } from '@/components/studio/panels/CameraPanel';
 import { LightingPanel } from '@/components/studio/panels/LightingPanel';
+import { LooksPanel } from '@/components/studio/panels/LooksPanel';
 import { MaterialPanel } from '@/components/studio/panels/MaterialPanel';
 import { ProductPanel } from '@/components/studio/panels/ProductPanel';
+import { VideoPanel } from '@/components/studio/panels/VideoPanel';
 import { AmbientBackground, AppText, Badge, Button, Dialog, EmptyState, IconButton, Screen } from '@/components/ui';
+import { takePendingModel } from '@/features/ai/pendingModel';
 import { usePreferences } from '@/features/preferences/PreferencesProvider';
+import { withModel, withoutModel, type ModelAsset } from '@/features/projects/assets';
+import { readImageBytes } from '@/features/projects/media/readImageBytes';
 import { useProject, useProjects } from '@/features/projects/ProjectsProvider';
 import type { Project } from '@/features/projects/types';
 import type { GpuCapabilities } from '@/features/studio/engine';
 import { CAMERA_ANGLES } from '@/features/studio/presets';
+import { applyModelAsset } from '@/features/studio/scene';
 import { usePlayerState, useStudioDocument } from '@/features/studio/useStudioDocument';
 import { useHaptics } from '@/hooks/useHaptics';
 import { useImagePicker, type ImageSource } from '@/hooks/useImagePicker';
 import { errorMessage } from '@/lib/errors';
 import { colors, radii, spacing } from '@/theme';
 
-type Tab = 'product' | 'material' | 'lighting' | 'camera' | 'animate';
+type Tab = 'product' | 'look' | 'material' | 'lighting' | 'camera' | 'animate' | 'video';
 const TABS: { key: Tab; label: string; icon: keyof typeof Feather.glyphMap }[] = [
   { key: 'product', label: 'Product', icon: 'box' },
-  { key: 'material', label: 'Material', icon: 'layers' },
+  { key: 'look', label: 'Looks', icon: 'star' },
+  { key: 'material', label: 'Surface', icon: 'layers' },
   { key: 'lighting', label: 'Light', icon: 'sun' },
   { key: 'camera', label: 'Camera', icon: 'aperture' },
   { key: 'animate', label: 'Animate', icon: 'film' },
+  { key: 'video', label: 'Video', icon: 'video' },
 ];
+
+/** GLB import limit (matches the storage bucket's per-file limit). */
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
+const isGlbBytes = (b: Uint8Array) => b.byteLength >= 12 && b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46;
 
 const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -62,7 +76,7 @@ export default function StudioRoute() {
 }
 
 function StudioEditor({ project }: { project: Project }) {
-  const { setSourceImage, saveScene, storage } = useProjects();
+  const { setSourceImage, saveScene, storage, updateAssets, putFile, fileUrl, removeFile } = useProjects();
   const { prefs } = usePreferences();
   const toast = useToast();
   const haptics = useHaptics();
@@ -73,6 +87,9 @@ function StudioEditor({ project }: { project: Project }) {
   const [caps, setCaps] = useState<GpuCapabilities | null>(null);
   const [leaveAction, setLeaveAction] = useState<null | (() => void)>(null);
   const actions = useProjectActions({ showOpen: false, onDeleted: goBack });
+  const [importing, setImporting] = useState(false);
+  const [modelUri, setModelUri] = useState<{ path: string; uri: string } | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
 
   const studio = useStudioDocument(project, {
     autoRotateDefault: prefs.autoRotateStage,
@@ -94,6 +111,81 @@ function StudioEditor({ project }: { project: Project }) {
       return false;
     }
   }, [studio, haptics, toast, storage]);
+
+  // Resolve the active 3D model's file to a loadable URI (signed URL, object URL or file://).
+  const activeModel = doc.product.form === 'model' ? project.assets.models.find((m) => m.id === doc.product.model?.assetId) : undefined;
+  const activePath = activeModel?.path ?? null;
+  useEffect(() => {
+    if (!activePath) return;
+    let alive = true;
+    fileUrl(activePath).then(
+      (uri) => {
+        if (!alive) return;
+        if (uri) {
+          setModelUri({ path: activePath, uri });
+          setModelError(null);
+        } else setModelError('The model file could not be found in storage.');
+      },
+      (e: unknown) => alive && setModelError(errorMessage(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [activePath, fileUrl]);
+  const resolvedModelUri = activePath && modelUri?.path === activePath ? modelUri.uri : null;
+
+  // A model picked on the Generate screen ("Use in studio").
+  const { commit } = studio;
+  useFocusEffect(
+    useCallback(() => {
+      const assetId = takePendingModel(project.id);
+      if (assetId) {
+        commit((d) => applyModelAsset(d, assetId));
+        setTab('product');
+      }
+    }, [commit, project.id]),
+  );
+
+  const importModel = async () => {
+    setImporting(true);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: Platform.OS === 'web' ? ['.glb', 'model/gltf-binary'] : '*/*', copyToCacheDirectory: true, multiple: false });
+      if (res.canceled || !res.assets?.[0]) return;
+      const file = res.assets[0];
+      if (!/\.glb$/i.test(file.name)) throw new Error('Choose a .glb file (binary glTF with embedded textures).');
+      if (file.size && file.size > MAX_IMPORT_BYTES) throw new Error('That model is larger than 100 MB.');
+      const bytes = new Uint8Array(file.file ? await file.file.arrayBuffer() : await readImageBytes(file.uri));
+      if (!isGlbBytes(bytes)) throw new Error('This file is not a valid GLB model.');
+      if (bytes.byteLength > MAX_IMPORT_BYTES) throw new Error('That model is larger than 100 MB.');
+      const id = randomUUID();
+      const path = await putFile(project.id, { name: `model-import-${id}.glb`, mimeType: 'model/gltf-binary', bytes: bytes.buffer as ArrayBuffer });
+      const asset: ModelAsset = { id: `imp-${id}`, path, name: file.name.replace(/\.glb$/i, '').slice(0, 80) || 'Imported model', source: 'import', bytes: bytes.byteLength, createdAt: new Date().toISOString() };
+      await updateAssets(project.id, (a) => withModel(a, asset));
+      studio.commit((d) => applyModelAsset(d, asset.id));
+      haptics.success();
+      toast.show('Model imported');
+    } catch (e) {
+      toast.show(errorMessage(e), 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const removeModel = async (asset: ModelAsset) => {
+    try {
+      await updateAssets(project.id, (a) => withoutModel(a, asset.id));
+      await removeFile(asset.path).catch(() => undefined);
+      if (doc.product.model?.assetId === asset.id) studio.commit((d) => ({ ...d, product: { ...d.product, form: 'box', model: null } }));
+      toast.show('Model removed');
+    } catch (e) {
+      toast.show(errorMessage(e), 'error');
+    }
+  };
+
+  const openVideo = async () => {
+    if (studio.dirty && !(await save())) return;
+    router.push(`/video/${project.id}`);
+  };
 
   usePreventRemove(studio.dirty, ({ repeat }) => setLeaveAction(() => repeat));
 
@@ -144,7 +236,21 @@ function StudioEditor({ project }: { project: Project }) {
 
   const panel = (
     <View style={{ paddingBottom: spacing.xxl }}>
-      {tab === 'product' ? <ProductPanel studio={studio} hasPhoto={!!project.sourceImageUri} busy={uploading || picker.busy} onPick={pick} /> : null}
+      {tab === 'product' ? (
+        <ProductPanel
+          studio={studio}
+          hasPhoto={!!project.sourceImageUri}
+          busy={uploading || picker.busy}
+          onPick={pick}
+          models={project.assets.models}
+          modelError={modelError}
+          importing={importing}
+          onImport={() => void importModel()}
+          onGenerate={() => router.push(`/generate/${project.id}`)}
+          onRemoveModel={(a) => void removeModel(a)}
+        />
+      ) : null}
+      {tab === 'look' ? <LooksPanel studio={studio} /> : null}
       {tab === 'material' ? <MaterialPanel studio={studio} transmissionSupported={transmissionSupported} /> : null}
       {tab === 'lighting' ? <LightingPanel studio={studio} environmentSupported={caps ? envSupported : true} /> : null}
       {tab === 'camera' ? (
@@ -155,6 +261,7 @@ function StudioEditor({ project }: { project: Project }) {
         />
       ) : null}
       {tab === 'animate' ? <AnimatePanel studio={studio} /> : null}
+      {tab === 'video' ? <VideoPanel project={project} dirty={studio.dirty} onCreate={() => void openVideo()} /> : null}
     </View>
   );
 
@@ -178,7 +285,7 @@ function StudioEditor({ project }: { project: Project }) {
 
         <View style={[styles.body, wide && styles.bodyWide]}>
           <View style={[styles.viewportFrame, wide ? styles.viewportWide : { height: viewportHeight }]}>
-            <Viewport engine={engine} doc={doc} photoUri={project.sourceImageUri} quality={prefs.renderQuality} onCapabilities={setCaps} onViewChanged={studio.markViewChanged} />
+            <Viewport engine={engine} doc={doc} photoUri={project.sourceImageUri} quality={prefs.renderQuality} onCapabilities={setCaps} onViewChanged={studio.markViewChanged} modelUri={resolvedModelUri} onModelError={setModelError} />
             <View style={styles.overlayTop} pointerEvents="box-none">
               <Badge label={hasTimeline ? `${doc.animation.keyframes.length} keyframes` : doc.animation.autoRotate ? 'Turntable' : 'Free camera'} tone="neutral" />
               <View style={styles.overlayButtons}>
@@ -223,7 +330,7 @@ function StudioEditor({ project }: { project: Project }) {
                 return (
                   <Pressable key={t.key} onPress={() => setTab(t.key)} style={[styles.tab, active && styles.tabActive]} accessibilityRole="tab" aria-selected={active} accessibilityLabel={t.label} testID={`tab-${t.key}`}>
                     <Feather name={t.icon} size={16} color={active ? colors.text : colors.textMuted} />
-                    <AppText variant="caption" tone={active ? 'primary' : 'muted'} numberOfLines={1}>
+                    <AppText variant="caption" tone={active ? 'primary' : 'muted'} numberOfLines={1} style={styles.tabLabel}>
                       {t.label}
                     </AppText>
                   </Pressable>
@@ -288,7 +395,8 @@ const styles = StyleSheet.create({
   panelCol: { flex: 1 },
   panelWide: { width: 380, flexShrink: 0 },
   tabs: { flexDirection: 'row', gap: 4, marginHorizontal: spacing.sm, marginTop: spacing.sm, padding: 4, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  tab: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 7, borderRadius: radii.md },
+  tab: { flex: 1, minWidth: 0, alignItems: 'center', gap: 2, paddingVertical: 7, borderRadius: radii.md },
+  tabLabel: { fontSize: 11 },
   tabActive: { backgroundColor: 'rgba(139,108,255,0.22)' },
   panel: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
 });

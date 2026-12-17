@@ -50,3 +50,29 @@ export async function deleteAllMedia(): Promise<void> {
   const dir = new Directory(Paths.document, ROOT);
   if (dir.exists) dir.delete();
 }
+
+/** Stores any project file (model, video, image) and returns its relative path. */
+export async function saveProjectFile(projectId: string, name: string, input: { uri?: string; bytes?: ArrayBuffer }): Promise<string> {
+  const dir = projectDir(projectId);
+  dir.create({ intermediates: true, idempotent: true });
+  const target = new File(dir, name);
+  if (target.exists) target.delete();
+  if (input.bytes) {
+    target.create();
+    target.write(new Uint8Array(input.bytes));
+  } else if (input.uri) {
+    await new File(input.uri).copy(target);
+  } else {
+    throw new Error('Nothing to save.');
+  }
+  return `${ROOT}/${projectId}/${name}`;
+}
+
+export async function resolveFileUri(path: string): Promise<string | null> {
+  return resolveImageUri(path);
+}
+
+export async function deleteProjectFile(path: string): Promise<void> {
+  const file = new File(Paths.document, path);
+  if (file.exists) file.delete();
+}

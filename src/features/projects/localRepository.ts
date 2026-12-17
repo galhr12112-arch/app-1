@@ -1,17 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 
+import { parseAssets, type ProjectAssets } from './assets';
 import {
   deleteAllMedia,
+  deleteProjectFile,
   deleteProjectMedia,
+  resolveFileUri,
   resolveImageUri,
+  saveProjectFile,
   saveProjectImage,
 } from './media/localImageStore';
-import type { CreateProjectInput, PickedImage, Project, ProjectRepository } from './types';
+import { PROJECT_FILE_NAME, type CreateProjectInput, type PickedImage, type Project, type ProjectFileInput, type ProjectRepository } from './types';
 
 export const LOCAL_PROJECTS_KEY = 'spin3d.local.projects.v1';
 
-type StoredProject = Omit<Project, 'sourceImageUri'>;
+type StoredProject = Omit<Project, 'sourceImageUri' | 'assets'> & { assets?: unknown };
 
 /**
  * Projects stored on this device only: records in AsyncStorage, photos in the
@@ -48,7 +52,7 @@ export class LocalProjectRepository implements ProjectRepository {
   }
 
   private hydrate(p: StoredProject): Project {
-    return { ...p, scene: p.scene ?? null, sourceImageUri: resolveImageUri(p.sourceImagePath) };
+    return { ...p, scene: p.scene ?? null, assets: parseAssets(p.assets), sourceImageUri: resolveImageUri(p.sourceImagePath) };
   }
 
   async list(): Promise<Project[]> {
@@ -88,6 +92,23 @@ export class LocalProjectRepository implements ProjectRepository {
 
   saveScene(id: string, scene: unknown): Promise<Project> {
     return this.update(id, async (p) => ({ ...p, scene }));
+  }
+
+  saveAssets(id: string, assets: ProjectAssets): Promise<Project> {
+    return this.update(id, async (p) => ({ ...p, assets }));
+  }
+
+  async putFile(projectId: string, file: ProjectFileInput): Promise<string> {
+    if (!PROJECT_FILE_NAME.test(file.name)) throw new Error('Invalid file name.');
+    return saveProjectFile(projectId, file.name, file);
+  }
+
+  fileUrl(path: string): Promise<string | null> {
+    return resolveFileUri(path);
+  }
+
+  removeFile(path: string): Promise<void> {
+    return deleteProjectFile(path);
   }
 
   private update(id: string, fn: (p: StoredProject) => Promise<StoredProject>): Promise<Project> {

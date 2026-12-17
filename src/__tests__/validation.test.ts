@@ -14,6 +14,7 @@ const p = (name: string, createdAt: string, updatedAt: string): Project => ({
   sourceImagePath: null,
   sourceImageUri: null,
   scene: null,
+  assets: { models: [], videos: [] },
   createdAt,
   updatedAt,
 });

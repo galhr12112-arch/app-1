@@ -7,7 +7,8 @@ import { supabase } from '@/lib/supabase';
 
 import { CloudProjectRepository, SIGNED_URL_REFRESH_MS } from './cloudRepository';
 import { LocalProjectRepository } from './localRepository';
-import type { CreateProjectInput, PickedImage, Project, ProjectRepository } from './types';
+import type { ProjectAssets } from './assets';
+import type { CreateProjectInput, PickedImage, Project, ProjectFileInput, ProjectRepository } from './types';
 
 interface ProjectsContextValue {
   projects: Project[];
@@ -19,6 +20,11 @@ interface ProjectsContextValue {
   rename(id: string, name: string): Promise<Project>;
   setSourceImage(id: string, image: PickedImage): Promise<Project>;
   saveScene(id: string, scene: unknown): Promise<Project>;
+  /** Read-modify-write of a project's asset list, serialised per provider. */
+  updateAssets(id: string, fn: (assets: ProjectAssets) => ProjectAssets): Promise<Project>;
+  putFile(projectId: string, file: ProjectFileInput): Promise<string>;
+  fileUrl(path: string): Promise<string | null>;
+  removeFile(path: string): Promise<void>;
   remove(id: string): Promise<void>;
   removeAll(): Promise<void>;
 }
@@ -105,6 +111,13 @@ function ProjectsStore({ enabled, userId, children }: { enabled: boolean; userId
     return repo;
   }, [repo]);
 
+  // Latest projects for serialised asset updates (read outside render only).
+  const latest = useRef<Project[]>([]);
+  useEffect(() => {
+    latest.current = projects;
+  }, [projects]);
+  const assetQueue = useRef<Promise<unknown>>(Promise.resolve());
+
   const upsert = (p: Project) =>
     setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
 
@@ -135,6 +148,22 @@ function ProjectsStore({ enabled, userId, children }: { enabled: boolean; userId
         upsert(p);
         return p;
       },
+      updateAssets(id, fn) {
+        const run = assetQueue.current.then(async () => {
+          const r = requireRepo();
+          const current = latest.current.find((x) => x.id === id);
+          if (!current) throw new Error('This project no longer exists.');
+          const p = await r.saveAssets(id, fn(current.assets));
+          latest.current = [p, ...latest.current.filter((x) => x.id !== id)];
+          upsert(p);
+          return p;
+        });
+        assetQueue.current = run.catch(() => undefined);
+        return run;
+      },
+      putFile: (projectId, file) => requireRepo().putFile(projectId, file),
+      fileUrl: (path) => requireRepo().fileUrl(path),
+      removeFile: (path) => requireRepo().removeFile(path),
       async remove(id) {
         await requireRepo().remove(id);
         setProjects((prev) => prev.filter((x) => x.id !== id));

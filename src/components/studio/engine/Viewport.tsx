@@ -40,6 +40,8 @@ export interface ViewportProps {
   onCapabilities?: (caps: GpuCapabilities) => void;
   /** Called when a camera gesture ends (the view changed). */
   onViewChanged?: () => void;
+  modelUri?: string | null;
+  onModelError?: (message: string) => void;
 }
 
 const DEFAULT_CAPS: GpuCapabilities = { webgl2: false, floatRenderTargets: false, maxTextureSize: 2048 };
@@ -48,7 +50,7 @@ const DEFAULT_CAPS: GpuCapabilities = { webgl2: false, floatRenderTargets: false
  * Interactive WebGL viewport.
  *  1 finger / mouse drag: orbit · pinch / wheel: zoom · 2 fingers: pan
  */
-export function Viewport({ engine, doc, photoUri, quality, onCapabilities, onViewChanged }: ViewportProps) {
+export function Viewport({ engine, doc, photoUri, quality, onCapabilities, onViewChanged, modelUri, onModelError }: ViewportProps) {
   const [caps, setCaps] = useState<GpuCapabilities | null>(null);
   const [failed, setFailed] = useState(false);
   const height = useRef(400);
@@ -150,7 +152,7 @@ export function Viewport({ engine, doc, photoUri, quality, onCapabilities, onVie
               onCapabilities?.(detected);
             }}
           >
-            <SceneContent engine={engine} doc={doc} photoUri={photoUri} quality={profile} caps={caps ?? DEFAULT_CAPS} />
+            <SceneContent engine={engine} doc={doc} photoUri={photoUri} quality={profile} caps={caps ?? DEFAULT_CAPS} modelUri={modelUri} onModelError={onModelError} />
           </Canvas>
         </ViewportErrorBoundary>
         {!caps && !failed ? (

@@ -20,7 +20,7 @@ export const DURATION_LIMITS = [2, 30] as const;
 export const SPEED_LIMITS = [-180, 180] as const;
 export const MAX_KEYFRAMES = 24;
 
-const FORMS: ProductForm[] = ['card', 'box', 'bottle', 'can', 'sphere'];
+const FORMS: ProductForm[] = ['card', 'box', 'bottle', 'can', 'sphere', 'model'];
 const MATERIALS = Object.keys(MATERIAL_PRESETS) as MaterialPreset[];
 const LIGHTS = Object.keys(LIGHTING_PRESETS) as LightingPreset[];
 const EASINGS: Easing[] = ['linear', 'easeInOut', 'smooth'];
@@ -30,9 +30,9 @@ export const clamp = (v: number, min: number, max: number) => Math.min(max, Math
 export function createDefaultScene(options: { hasPhoto: boolean; autoRotate?: boolean }): SceneDocument {
   return {
     version: 1,
-    product: { form: options.hasPhoto ? 'card' : 'bottle', usePhoto: true },
+    product: { form: options.hasPhoto ? 'card' : 'bottle', usePhoto: true, model: null },
     material: { preset: 'glossy', ...MATERIAL_PRESETS.glossy.settings },
-    lighting: { preset: 'softbox', shadows: true, ...LIGHTING_PRESETS.softbox.settings },
+    lighting: { preset: 'softbox', shadows: true, ...LIGHTING_PRESETS.softbox.settings, backgroundTop: LIGHTING_PRESETS.softbox.settings.background },
     camera: { view: { ...CAMERA_ANGLES.hero.view, target: [...CAMERA_ANGLES.hero.view.target] }, dof: { enabled: false, focus: 4.4, blur: 0.3 } },
     animation: { autoRotate: options.autoRotate ?? true, rotationSpeed: 25, duration: 8, loop: true, easing: 'smooth', keyframes: [] },
   };
@@ -95,9 +95,23 @@ export function parseScene(raw: unknown, options: { hasPhoto: boolean; autoRotat
     easing: oneOf(a.easing, EASINGS, d.animation.easing),
     keyframes: parseKeyframes(a.keyframes, duration, view),
   };
+  const pm = isObj(p.model) ? p.model : null;
+  const model =
+    pm && typeof pm.assetId === 'string' && /^[\w-]{1,80}$/.test(pm.assetId)
+      ? {
+          assetId: pm.assetId,
+          materialMode: oneOf(pm.materialMode, ['original', 'studio'] as const, 'original'),
+          scale: num(pm.scale, 1, 0.4, 2.5),
+          yaw: num(pm.yaw, 0, -180, 180),
+          lift: num(pm.lift, 0, -0.5, 0.8),
+        }
+      : null;
+  let form = oneOf(p.form, FORMS, d.product.form);
+  if (form === 'model' && !model) form = d.product.form;
+  const background = color(l.background, d.lighting.background);
   return {
     version: 1,
-    product: { form: oneOf(p.form, FORMS, d.product.form), usePhoto: bool(p.usePhoto, d.product.usePhoto) },
+    product: { form, usePhoto: bool(p.usePhoto, d.product.usePhoto), model },
     material: {
       preset: oneOf(m.preset, MATERIALS, d.material.preset),
       color: color(m.color, d.material.color),
@@ -121,7 +135,8 @@ export function parseScene(raw: unknown, options: { hasPhoto: boolean; autoRotat
       exposure: num(l.exposure, d.lighting.exposure, 0.3, 2),
       shadows: bool(l.shadows, d.lighting.shadows),
       shadowOpacity: num(l.shadowOpacity, d.lighting.shadowOpacity, 0, 1),
-      background: color(l.background, d.lighting.background),
+      background,
+      backgroundTop: color(l.backgroundTop, background),
     },
     camera: {
       view,
@@ -140,7 +155,15 @@ export function applyMaterialPreset(doc: SceneDocument, preset: MaterialPreset):
 }
 
 export function applyLightingPreset(doc: SceneDocument, preset: LightingPreset): SceneDocument {
-  return { ...doc, lighting: { preset, shadows: doc.lighting.shadows, ...LIGHTING_PRESETS[preset].settings } };
+  const s = LIGHTING_PRESETS[preset].settings;
+  return { ...doc, lighting: { preset, shadows: doc.lighting.shadows, ...s, backgroundTop: s.background } };
+}
+
+/** Switches the product to an imported / generated model, keeping placement if it is the same asset. */
+export function applyModelAsset(doc: SceneDocument, assetId: string): SceneDocument {
+  const prev = doc.product.model;
+  const model = prev && prev.assetId === assetId ? prev : { assetId, materialMode: 'original' as const, scale: 1, yaw: 0, lift: 0 };
+  return { ...doc, product: { ...doc.product, form: 'model', model } };
 }
 
 /** Structural (key-order independent) equality for JSON-like values. */

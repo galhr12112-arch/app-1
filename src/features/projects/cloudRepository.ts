@@ -2,14 +2,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { config } from '@/lib/config';
 
+import { parseAssets, type ProjectAssets } from './assets';
 import { readImageBytes } from './media/readImageBytes';
 import { extensionForMime } from './validation';
-import type {
-  CreateProjectInput,
-  PickedImage,
-  Project,
-  ProjectRepository,
-  ProjectStatus,
+import {
+  PROJECT_FILE_NAME,
+  type CreateProjectInput,
+  type PickedImage,
+  type Project,
+  type ProjectFileInput,
+  type ProjectRepository,
+  type ProjectStatus,
 } from './types';
 
 /** Row shape of public.projects (see supabase/migrations). */
@@ -20,11 +23,12 @@ interface ProjectRow {
   status: ProjectStatus;
   source_image_path: string | null;
   scene: unknown;
+  assets: unknown;
   created_at: string;
   updated_at: string;
 }
 
-const COLUMNS = 'id,user_id,name,status,source_image_path,scene,created_at,updated_at';
+const COLUMNS = 'id,user_id,name,status,source_image_path,scene,assets,created_at,updated_at';
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
 /** Lists are re-fetched (and URLs re-signed) this often, comfortably before the TTL. */
 export const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000;
@@ -62,6 +66,7 @@ export class CloudProjectRepository implements ProjectRepository {
       sourceImagePath: r.source_image_path,
       sourceImageUri: r.source_image_path ? (urls.get(r.source_image_path) ?? null) : null,
       scene: r.scene ?? null,
+      assets: parseAssets(r.assets),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
@@ -159,6 +164,39 @@ export class CloudProjectRepository implements ProjectRepository {
       .single();
     if (error) throw error;
     return this.one(data as ProjectRow);
+  }
+
+  async saveAssets(id: string, assets: ProjectAssets): Promise<Project> {
+    const { data, error } = await this.client.from('projects').update({ assets }).eq('id', id).select(COLUMNS).single();
+    if (error) throw error;
+    return this.one(data as ProjectRow);
+  }
+
+  async putFile(projectId: string, file: ProjectFileInput): Promise<string> {
+    if (!PROJECT_FILE_NAME.test(file.name)) throw new Error('Invalid file name.');
+    const path = `${this.userId}/${projectId}/${file.name}`;
+    const bytes = file.bytes ?? (file.uri ? await readImageBytes(file.uri) : null);
+    if (!bytes) throw new Error('Nothing to upload.');
+    const { error } = await this.bucket.upload(path, bytes, { contentType: file.mimeType, upsert: true });
+    if (error) throw error;
+    return path;
+  }
+
+  private urlCache = new Map<string, { url: string; at: number }>();
+
+  async fileUrl(path: string): Promise<string | null> {
+    const hit = this.urlCache.get(path);
+    if (hit && Date.now() - hit.at < SIGNED_URL_REFRESH_MS) return hit.url;
+    const { data, error } = await this.bucket.createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+    if (error || !data?.signedUrl) return null;
+    this.urlCache.set(path, { url: data.signedUrl, at: Date.now() });
+    return data.signedUrl;
+  }
+
+  async removeFile(path: string): Promise<void> {
+    if (!path.startsWith(`${this.userId}/`)) return;
+    await this.bucket.remove([path]);
+    this.urlCache.delete(path);
   }
 
   async remove(id: string): Promise<void> {

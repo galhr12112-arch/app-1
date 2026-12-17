@@ -2,9 +2,10 @@ import { Suspense, useEffect, useMemo, useRef, type RefObject } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
-import type { MaterialSettings, ProductForm } from '@/features/studio/types';
+import type { MaterialSettings, ModelSettings, ProductForm } from '@/features/studio/types';
 
 import { useLoader, useThree } from './fiber';
+import { GltfProduct, ModelErrorBoundary } from './GltfProduct';
 import { applyMaterialSettings, imageAspect, prepareLabelTexture } from './materials';
 
 export interface ProductModelProps {
@@ -14,6 +15,12 @@ export interface ProductModelProps {
   allowTransmission: boolean;
   detail: number;
   groupRef: RefObject<THREE.Group | null>;
+  /** Loadable URL of the GLB when form is 'model'. */
+  modelUri?: string | null;
+  modelSettings?: ModelSettings | null;
+  onModelError?: (message: string) => void;
+  /** Called once the product shown is final: GLB loaded, or photo texture applied, or plain form. */
+  onProductReady?: () => void;
 }
 
 /** The body material is shared by every form and updated in place when settings change. */
@@ -110,34 +117,67 @@ function Forms({ form, body, label, aspect, detail }: { form: ProductForm; body:
         </group>
       );
     case 'sphere':
+    case 'model':
       return <mesh geometry={sphereGeo} material={body} position={[0, 0.74, 0]} castShadow receiveShadow />;
   }
 }
 
-function WithPhoto({ uri, form, body, detail }: { uri: string; form: ProductForm; body: THREE.Material; detail: number }) {
+function WithPhoto({ uri, form, body, detail, onReady }: { uri: string; form: ProductForm; body: THREE.Material; detail: number; onReady?: () => void }) {
   const loaded = useLoader(THREE.TextureLoader, uri);
   const aspect = imageAspect(loaded);
   // Cans wrap the label all the way round: tile the photo so it isn't stretched.
   const repeat = form === 'can' ? Math.max(1, Math.round((2 * Math.PI * 0.424) / (1.02 * aspect))) : 1;
   const texture = useMemo(() => prepareLabelTexture(loaded, repeat), [loaded, repeat]);
   const label = useLabelMaterial(texture);
+  useEffect(() => {
+    onReady?.();
+  }, [label, onReady]);
   return <Forms form={form} body={body} label={label} aspect={aspect} detail={detail} />;
 }
 
 /** The product on the turntable. Rotation (yaw) is driven by the CameraRig through `groupRef`. */
-export function ProductModel({ form, material, photoUri, allowTransmission, detail, groupRef }: ProductModelProps) {
+export function ProductModel({ form, material, photoUri, allowTransmission, detail, groupRef, modelUri, modelSettings, onModelError, onProductReady }: ProductModelProps) {
   const body = useBodyMaterial(material, allowTransmission);
-  const plain = <Forms form={form} body={body} label={null} aspect={0.8} detail={detail} />;
+  const plain = <Forms form={form === 'model' ? 'box' : form} body={body} label={null} aspect={0.8} detail={detail} />;
+  const plainFinal = form !== 'model' && !photoUri;
+  useEffect(() => {
+    if (plainFinal) onProductReady?.();
+  }, [plainFinal, onProductReady]);
+  if (form === 'model') {
+    return (
+      <group ref={groupRef}>
+        {modelUri && modelSettings ? (
+          <ModelErrorBoundary resetKey={modelUri} fallback={plain} onError={onModelError}>
+            <Suspense fallback={<LoadingPlaceholder />}>
+              <GltfProduct uri={modelUri} settings={modelSettings} material={material} allowTransmission={allowTransmission} onReady={onProductReady} />
+            </Suspense>
+          </ModelErrorBoundary>
+        ) : (
+          <LoadingPlaceholder />
+        )}
+      </group>
+    );
+  }
   return (
     <group ref={groupRef}>
       {photoUri ? (
         <Suspense fallback={plain}>
-          <WithPhoto uri={photoUri} form={form} body={body} detail={detail} />
+          <WithPhoto uri={photoUri} form={form} body={body} detail={detail} onReady={onProductReady} />
         </Suspense>
       ) : (
         plain
       )}
     </group>
+  );
+}
+
+/** Wireframe stand-in while a model downloads / parses. */
+function LoadingPlaceholder() {
+  return (
+    <mesh position={[0, 0.75, 0]}>
+      <icosahedronGeometry args={[0.55, 1]} />
+      <meshBasicMaterial color="#8B6CFF" wireframe transparent opacity={0.45} />
+    </mesh>
   );
 }
 
