@@ -10,7 +10,8 @@ interface Pending {
 }
 
 let counter = 0;
-const PAGE = '/ai/index.html';
+// Respects a sub-path deployment (app.json experiments.baseUrl, e.g. GitHub Pages).
+const PAGE = `${(process.env.EXPO_BASE_URL ?? '').replace(/\/$/, '')}/ai/index.html`;
 
 /**
  * Web: the free-AI page runs in a hidden same-origin iframe (public/ai/index.html), so its
