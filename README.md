@@ -58,17 +58,30 @@ Workflow: **Upload → Crop → Generate 3D → Customize → Look → Animate �
 
 ### Backend setup (required for AI; 3D-to-video works without it)
 
-Provider keys live only in the Edge Function's secrets — never in the app or `.env`.
+Provider keys live only in the Edge Function's secrets — never in the app or `.env`. Run these from the repository root on your machine ([Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) via `npx supabase`; no Docker needed with `--use-api`):
 
 ```bash
-supabase link --project-ref <your-project-ref>
-supabase db push                                  # applies the Phase 3 migration
-supabase secrets set FAL_KEY=<fal.ai key>         # TRELLIS.2, Hunyuan3D 2, Kling video
-supabase secrets set MESHY_API_KEY=<meshy key>    # optional: Meshy image-to-3D (needs a Meshy Pro API plan)
-supabase functions deploy ai-generate
+npx supabase login                                   # opens the browser
+npx supabase link --project-ref <project-ref>        # Dashboard → Project Settings → General
+npx supabase db push                                 # applies all migrations, incl. Phase 3
+npx supabase secrets set FAL_KEY=<fal.ai key>        # fal.ai → Dashboard → API keys (TRELLIS.2, Hunyuan3D, Kling)
+npx supabase secrets set MESHY_API_KEY=<meshy key>   # optional; Meshy API needs a Pro plan
+npx supabase functions deploy ai-generate --use-api
 ```
 
+If `link` reports that the folder is not a Supabase project, run `npx supabase init` once (keep the existing `supabase/` files). The function reads `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, which Supabase provides to Edge Functions automatically; if a call reports one missing, set it with `npx supabase secrets set`.
+
 Optional function settings: `ALLOWED_ORIGIN` (CORS origin of the web app, default `*`), `AI_MAX_ACTIVE_JOBS` (default 3 per user), `AI_MAX_JOBS_PER_DAY` (default 40 per user). These limit abuse; they are not billing. The app reports exactly what is missing (no cloud account, function not deployed, or no provider key) and never shows a placeholder model or video.
+
+**Verify the deployment** with a normal SPIN3D account (sign up in the app first; the app needs `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in `.env`):
+
+```bash
+npm run check:ai                                       # free: sign-in, function, which provider keys are set
+npm run check:ai -- --generate path/to/product.jpg     # paid: one real image-to-3D job, GLB validated
+npm run check:ai -- --generate path/to/product.jpg --video   # paid: + one 5 s Kling video
+```
+
+The script creates a temporary "AI backend check" project, uploads the photo, runs the job(s) through the deployed function, checks the stored GLB / MP4, saves a copy next to you, and deletes the temporary project (`--keep` keeps it).
 
 ## Phase 1 scope
 

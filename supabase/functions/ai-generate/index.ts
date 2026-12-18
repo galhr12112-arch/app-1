@@ -26,7 +26,10 @@ Deno.serve(async (req) => {
   const url = Deno.env.get('SUPABASE_URL');
   const anon = Deno.env.get('SUPABASE_ANON_KEY');
   const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!url || !anon || !service) return json(500, { error: { code: 'server_config', message: 'Server is missing Supabase configuration.' } });
+  if (!url || !anon || !service) {
+    const missing = [!url && 'SUPABASE_URL', !anon && 'SUPABASE_ANON_KEY', !service && 'SUPABASE_SERVICE_ROLE_KEY'].filter(Boolean).join(', ');
+    return json(500, { error: { code: 'server_config', message: `The ai-generate function is missing ${missing}. Set it with \`supabase secrets set\`.` } });
+  }
 
   // Authenticate the caller from their JWT.
   const authHeader = req.headers.get('Authorization') ?? '';

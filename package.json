@@ -64,7 +64,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "test": "jest",
-    "build:renderer": "node scripts/build-renderer.mjs"
+    "build:renderer": "node scripts/build-renderer.mjs",
+    "check:ai": "node scripts/check-ai-backend.mjs"
   },
   "private": true,
   "jest": {

@@ -46,3 +46,10 @@ yarn-error.*
 
 # tests
 coverage/
+
+# Supabase CLI local state and function secrets
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+ai-check-*.glb
+ai-check-*.mp4
