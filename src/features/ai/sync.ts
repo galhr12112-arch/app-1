@@ -1,3 +1,4 @@
+import { FREE_MODEL_LABELS } from '@/features/free/labels';
 import { withModel, withVideo, type ModelAsset, type ProjectAssets, type VideoAsset, type VideoFormat } from '@/features/projects/assets';
 
 import type { GenerationJob } from './client';
@@ -63,5 +64,6 @@ export const MODEL_LABELS: Record<string, string> = {
   'fal-ai/hunyuan3d/v2': 'Hunyuan3D 2',
   'meshy-latest': 'Meshy',
   'fal-ai/kling-video/v2.6/pro/image-to-video': 'Kling 2.6 Pro',
+  ...FREE_MODEL_LABELS,
 };
 export const modelLabel = (id: string) => MODEL_LABELS[id] ?? id;

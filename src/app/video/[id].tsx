@@ -5,6 +5,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, useWind
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AiStatusNotice } from '@/components/ai/AiStatusNotice';
+import { FreeErrorCard, FreeRunCard } from '@/components/ai/FreeRunCard';
 import { JobCard } from '@/components/ai/JobCard';
 import { useToast } from '@/components/feedback/Toast';
 import { ChipGroup } from '@/components/studio/controls/Chips';
@@ -13,6 +14,11 @@ import { AmbientBackground, AppText, Button, EmptyState, IconButton, TextField }
 import { VideoPreview } from '@/components/video/VideoPreview';
 import { frameFileName } from '@/features/ai/sync';
 import { useGenerationJobs } from '@/features/ai/useGenerationJobs';
+import { useHfToken } from '@/features/free/hfToken';
+import { FreeAiError, type FreeAiProgress } from '@/features/free/protocol';
+import { saveFreeVideo } from '@/features/free/save';
+import { FREE_VIDEO_SPACE, videoSizeFor } from '@/features/free/spaces';
+import { useFreeAi } from '@/features/free/useFreeAi';
 import { withoutVideo, withVideo, type VideoAsset, type VideoFormat } from '@/features/projects/assets';
 import { useProject, useProjects } from '@/features/projects/ProjectsProvider';
 import type { Project } from '@/features/projects/types';
@@ -46,6 +52,7 @@ export default function VideoRoute() {
 }
 
 type Mode = 'render' | 'ai';
+type AiEngine = 'free' | 'cloud';
 type Look = 'asDesigned' | CreativePresetKey;
 
 function VideoStudio({ project, initialVideo }: { project: Project; initialVideo: string | null }) {
@@ -55,6 +62,12 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
   const { height } = useWindowDimensions();
   const renderer = useVideoRenderer();
   const ai = useGenerationJobs(project.id, 'video');
+  const free = useFreeAi();
+  const hf = useHfToken();
+  const [aiEngine, setAiEngine] = useState<AiEngine>('free');
+  const [freeSeconds, setFreeSeconds] = useState(3);
+  const [freeRun, setFreeRun] = useState<FreeAiProgress | null | undefined>(undefined);
+  const [freeFailure, setFreeFailure] = useState<string | null>(null);
 
   const [mode, setMode] = useState<Mode>('render');
   const [format, setFormat] = useState<VideoFormat>('9:16');
@@ -155,6 +168,44 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
     }
   };
 
+  /** Free AI video: LTX-Video on a free Hugging Face GPU animates a frame rendered from the scene. */
+  const generateFree = async () => {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setFreeFailure(null);
+    setFreeRun(null);
+    let blobUrl: string | null = null;
+    try {
+      setFreeRun({ stage: 'Rendering start frame', p: 0.01 });
+      const frame = await renderer.renderFrame({ ...job(), resolution: 'hd', time: 0 });
+      if (frame.bytes) blobUrl = URL.createObjectURL(new Blob([frame.bytes], { type: 'image/jpeg' }));
+      const image = blobUrl ?? frame.uri;
+      if (!image) throw new Error('Could not render the start frame.');
+      const size = videoSizeFor(videoFormat(format).aspect);
+      const out = await free.spaceVideo(
+        { image, prompt: prompt.trim() || DEFAULT_PROMPT, width: size.width, height: size.height, seconds: freeSeconds, token: hf.token },
+        { onProgress: setFreeRun, signal: ctrl.signal },
+      );
+      const asset = await saveFreeVideo({ putFile, updateAssets }, project.id, out, {
+        format,
+        width: size.width,
+        height: size.height,
+        durationSec: freeSeconds,
+        style: `${look === 'asDesigned' ? 'As designed' : creativePreset(look).label} · ${FREE_VIDEO_SPACE.label} (free)`,
+      });
+      setSelected(asset.id);
+      haptics.success();
+      toast.show(`AI video ready · ${formatBytes(out.byteLength)}`);
+    } catch (e) {
+      if (e instanceof FreeAiError && e.code === 'aborted') toast.show('Generation cancelled');
+      else setFreeFailure(errorMessage(e));
+    } finally {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      abort.current = null;
+      setFreeRun(undefined);
+    }
+  };
+
   const doExport = async (kind: 'export' | 'photos') => {
     if (!video || !previewUri) return;
     setExporting(kind);
@@ -195,6 +246,7 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
     <View style={styles.root}>
       <AmbientBackground />
       {renderer.element}
+      {free.element}
       <SafeAreaView edges={['top', 'bottom']} style={styles.root}>
         <View style={styles.header}>
           <IconButton icon="chevron-left" accessibilityLabel="Back" onPress={goBack} testID="video-back" />
@@ -298,8 +350,37 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
               </Group>
             ) : (
               <Group title="AI VIDEO">
-                <AiStatusNotice cloud={ai.cloud} error={ai.error} providers={ai.providers} kind="video" onRetry={() => void ai.reload()} />
+                <ChipGroup
+                  label="Engine"
+                  testIDPrefix="video-ai-engine"
+                  options={[
+                    { key: 'free', label: 'Free · LTX-Video' },
+                    ...(aiReady ? [{ key: 'cloud', label: 'Cloud API (Kling)' }] : []),
+                  ]}
+                  value={aiEngine}
+                  onSelect={(k) => setAiEngine(k as AiEngine)}
+                />
                 <TextField label="Motion prompt" value={prompt} onChangeText={setPrompt} multiline maxLength={1200} />
+                {aiEngine === 'free' ? (
+                  <>
+                    <ChipGroup label="Length" testIDPrefix="free-duration" options={[2, 3, 5].map((d) => ({ key: String(d), label: `${d}s` }))} value={String(freeSeconds)} onSelect={(k) => setFreeSeconds(Number(k))} />
+                    {freeRun !== undefined ? (
+                      <FreeRunCard title="LTX-Video (free)" progress={freeRun} onCancel={() => abort.current?.abort()} />
+                    ) : (
+                      <Button label="Generate free AI video" icon="cpu" disabled={!sceneReady || renderer.status !== 'ready'} onPress={() => void generateFree()} testID="video-free-generate" />
+                    )}
+                    {freeFailure ? <FreeErrorCard message={freeFailure} /> : null}
+                    <Note>
+                      {(() => {
+                        const s = videoSizeFor(videoFormat(format).aspect);
+                        return `${s.width}×${s.height} · 30 fps · ${freeSeconds}s. `;
+                      })()}
+                      LTX-Video ({FREE_VIDEO_SPACE.license}) runs on a free Hugging Face GPU with a small allowance per device{hf.token ? ', raised by your token' : '; a free Hugging Face token in Profile raises it'}. AI video is generated, so details such as label text can change; use Render from 3D for exact, full-resolution product videos.
+                    </Note>
+                  </>
+                ) : null}
+                {aiEngine === 'cloud' ? <AiStatusNotice cloud={ai.cloud} error={ai.error} providers={ai.providers} kind="video" onRetry={() => void ai.reload()} /> : null}
+                {aiEngine === 'cloud' ? (
                 <ChipGroup
                   label="Length"
                   testIDPrefix="ai-duration"
@@ -310,8 +391,13 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
                   value={String(aiDuration)}
                   onSelect={(k) => setAiDuration(k === '10' ? 10 : 5)}
                 />
-                <Button label={busy ? phase ?? 'Working…' : 'Generate AI video'} icon="cpu" loading={busy} disabled={!aiReady || !sceneReady || busy || renderer.status !== 'ready'} onPress={() => void generateAi()} testID="video-ai-generate" />
-                <Note>Kling 2.6 Pro image-to-video via fal.ai. The video keeps the start frame&apos;s aspect ratio. AI output is generated, so details of the product can change; use a 3D render when exact accuracy matters.</Note>
+                ) : null}
+                {aiEngine === 'cloud' ? (
+                  <>
+                    <Button label={busy ? phase ?? 'Working…' : 'Generate AI video'} icon="cpu" loading={busy} disabled={!aiReady || !sceneReady || busy || renderer.status !== 'ready'} onPress={() => void generateAi()} testID="video-ai-generate" />
+                    <Note>Kling 2.6 Pro image-to-video via fal.ai (paid key on the server). The video keeps the start frame&apos;s aspect ratio. AI output is generated, so details of the product can change.</Note>
+                  </>
+                ) : null}
                 {ai.jobs.map((j) => (
                   <JobCard
                     key={j.id}

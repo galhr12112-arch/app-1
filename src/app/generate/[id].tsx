@@ -1,21 +1,28 @@
 import { randomUUID } from 'expo-crypto';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AiStatusNotice } from '@/components/ai/AiStatusNotice';
+import { FreeErrorCard, FreeRunCard } from '@/components/ai/FreeRunCard';
 import { CropView } from '@/components/ai/CropView';
 import { toImageRect, type Box } from '@/components/ai/cropMath';
 import { JobCard } from '@/components/ai/JobCard';
 import { useToast } from '@/components/feedback/Toast';
 import { ChipGroup } from '@/components/studio/controls/Chips';
 import { Group, Note, ToggleRow } from '@/components/studio/controls/Row';
-import { AmbientBackground, AppText, Button, EmptyState, IconButton } from '@/components/ui';
+import { AmbientBackground, AppText, Badge, Button, EmptyState, IconButton } from '@/components/ui';
 import { cropToJpeg } from '@/features/ai/crop';
 import { setPendingModel } from '@/features/ai/pendingModel';
 import { sourceFileName } from '@/features/ai/sync';
 import { useGenerationJobs } from '@/features/ai/useGenerationJobs';
+import { useHfToken } from '@/features/free/hfToken';
+import { FREE_MODEL_LABELS } from '@/features/free/labels';
+import { FreeAiError, type FreeAiProgress, type FreeEngine3D } from '@/features/free/protocol';
+import { saveFreeModel } from '@/features/free/save';
+import { FREE_3D_ENGINES } from '@/features/free/spaces';
+import { useFreeAi } from '@/features/free/useFreeAi';
 import { useProject, useProjects } from '@/features/projects/ProjectsProvider';
 import type { PickedImage, Project } from '@/features/projects/types';
 import { useHaptics } from '@/hooks/useHaptics';
@@ -40,9 +47,20 @@ export default function GenerateRoute() {
 }
 
 type Quality = 'standard' | 'high';
+/** free-gpu: Hugging Face Spaces (free GPU allowance) · relief: on this device · cloud: paid keys on the SPIN3D backend. */
+type Engine = 'free-gpu' | 'relief' | 'cloud';
+type FreeFailure = { message: string; code: string };
 
 function GenerateModel({ project }: { project: Project }) {
-  const { putFile } = useProjects();
+  const { putFile, updateAssets } = useProjects();
+  const free = useFreeAi();
+  const hf = useHfToken();
+  const [engine, setEngine] = useState<Engine>('free-gpu');
+  const [freeModel, setFreeModel] = useState<FreeEngine3D>('trellis2');
+  const [fallback, setFallback] = useState(true);
+  const [freeRun, setFreeRun] = useState<{ title: string; progress: FreeAiProgress | null } | null>(null);
+  const [freeFailure, setFreeFailure] = useState<FreeFailure | null>(null);
+  const abort = useRef<AbortController | null>(null);
   const toast = useToast();
   const haptics = useHaptics();
   const picker = useImagePicker();
@@ -57,7 +75,9 @@ function GenerateModel({ project }: { project: Project }) {
   const [busyJob, setBusyJob] = useState<string | null>(null);
 
   const configured = (ai.providers ?? []).filter((p) => p.configured);
-  const ready = ai.cloud && !ai.error && configured.length > 0;
+  const cloudReady = ai.cloud && !ai.error && configured.length > 0;
+  const ready = engine === 'cloud' ? cloudReady : true;
+  const freeModels = project.assets.models.filter((m) => m.model?.startsWith('free/'));
 
   const selectPhoto = (uri: string, width: number, height: number) => {
     setPhoto({ uri, width, height, mimeType: 'image/jpeg' });
@@ -81,12 +101,74 @@ function GenerateModel({ project }: { project: Project }) {
     selectPhoto(uri, size.w, size.h);
   };
 
-  const generate = async () => {
+  const cropPhoto = async () => {
+    if (!photo || !crop) return null;
+    const rect = toImageRect(crop.box, crop.displayWidth, photo.width, photo.height);
+    return cropToJpeg(photo.uri, rect);
+  };
+
+  /** Runs a free engine; on quota/busy/unavailable optionally moves on to the next free model. */
+  const generateFree = async (which: Engine, only?: FreeEngine3D) => {
     if (!photo || !crop) return;
+    setFreeFailure(null);
+    const controller = new AbortController();
+    abort.current = controller;
     try {
       setSubmitting('crop');
-      const rect = toImageRect(crop.box, crop.displayWidth, photo.width, photo.height);
-      const cropped = await cropToJpeg(photo.uri, rect);
+      const cropped = await cropPhoto();
+      if (!cropped) return;
+      setSubmitting(null);
+      const onProgress = (p: FreeAiProgress) => setFreeRun((r) => (r ? { ...r, progress: p } : r));
+      let modelKey: string;
+      let result;
+      if (which === 'relief') {
+        modelKey = 'free/relief';
+        setFreeRun({ title: FREE_MODEL_LABELS[modelKey], progress: null });
+        result = await free.relief({ image: cropped.uri, detail: quality }, { onProgress, signal: controller.signal });
+      } else {
+        const first = only ?? freeModel;
+        const order = fallback && !only ? [first, ...FREE_3D_ENGINES.map((e) => e.key).filter((k) => k !== first)] : [first];
+        const failures: { code: FreeAiError['code']; text: string }[] = [];
+        result = null;
+        modelKey = '';
+        for (const key of order) {
+          modelKey = `free/${key}`;
+          setFreeRun({ title: FREE_MODEL_LABELS[modelKey], progress: null });
+          try {
+            result = await free.space3d({ image: cropped.uri, engine: key, detail: quality, token: hf.token }, { onProgress, signal: controller.signal });
+            break;
+          } catch (e) {
+            if (!(e instanceof FreeAiError) || e.code === 'aborted' || e.code === 'input' || controller.signal.aborted) throw e;
+            failures.push({ code: e.code, text: `${FREE_3D_ENGINES.find((x) => x.key === key)?.label}: ${e.message}` });
+          }
+        }
+        if (!result) {
+          if (failures.length === 1) throw new FreeAiError(failures[0].code, failures[0].text);
+          const code = failures.some((f) => f.code === 'quota') ? 'quota' : failures[0].code;
+          throw new FreeAiError(code, `None of the free GPU models could run right now.\n${failures.map((f) => `• ${f.text}`).join('\n')}`);
+        }
+      }
+      const asset = await saveFreeModel({ putFile, updateAssets }, project.id, result, modelKey);
+      haptics.success();
+      toast.show(`${asset.name} ready`);
+      setPhoto(null);
+    } catch (e) {
+      if (e instanceof FreeAiError && e.code === 'aborted') toast.show('Generation cancelled');
+      else setFreeFailure({ message: errorMessage(e), code: e instanceof FreeAiError ? e.code : 'failed' });
+    } finally {
+      abort.current = null;
+      setFreeRun(null);
+      setSubmitting(null);
+    }
+  };
+
+  const generate = async () => {
+    if (!photo || !crop) return;
+    if (engine !== 'cloud') return generateFree(engine);
+    try {
+      setSubmitting('crop');
+      const cropped = await cropPhoto();
+      if (!cropped) return;
       setSubmitting('upload');
       const sourcePath = await putFile(project.id, { name: sourceFileName(randomUUID()), mimeType: 'image/jpeg', uri: cropped.uri });
       setSubmitting('submit');
@@ -116,7 +198,13 @@ function GenerateModel({ project }: { project: Project }) {
     }
   };
 
-  const submitLabel = submitting === 'crop' ? 'Preparing photo…' : submitting === 'upload' ? 'Uploading photo…' : submitting === 'submit' ? 'Submitting…' : 'Generate 3D model';
+  const submitLabel = submitting === 'crop' ? 'Preparing photo…' : submitting === 'upload' ? 'Uploading photo…' : submitting === 'submit' ? 'Submitting…' : freeRun ? 'Generating…' : 'Generate 3D model';
+  const engineOptions = [
+    { key: 'free-gpu', label: 'Free · AI GPU (360°)' },
+    { key: 'relief', label: 'Free · On this device' },
+    ...(cloudReady ? [{ key: 'cloud', label: 'Cloud API' }] : []),
+  ];
+  const freeInfo = FREE_3D_ENGINES.find((e) => e.key === freeModel)!;
   const modelOptions = [{ key: 'auto', label: 'Best available' }, ...(ai.providers ?? []).map((p) => ({ key: p.id, label: `${p.label}${p.configured ? '' : ' (not set up)'}` }))];
 
   return (
@@ -134,10 +222,11 @@ function GenerateModel({ project }: { project: Project }) {
         </View>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.column}>
-            <AiStatusNotice cloud={ai.cloud} error={ai.error} providers={ai.providers} kind="model" onRetry={() => void ai.reload()} />
+            {free.element}
+            {engine === 'cloud' ? <AiStatusNotice cloud={ai.cloud} error={ai.error} providers={ai.providers} kind="model" onRetry={() => void ai.reload()} /> : null}
 
             <Group title="1 · PHOTO">
-              <Note>Use one product on a plain background, fully in frame. The AI reconstructs the hidden sides.</Note>
+              <Note>Use one product on a plain background, fully in frame.</Note>
               <View style={styles.row}>
                 {project.sourceImageUri ? <Button label="Project photo" icon="image" size="md" variant="secondary" onPress={() => void projectPhoto()} style={{ flex: 1 }} testID="generate-use-project-photo" /> : null}
                 <Button label="Choose" icon="upload" size="md" variant="secondary" loading={picker.busy} onPress={() => void pick('library')} style={{ flex: 1 }} testID="generate-pick" />
@@ -154,7 +243,22 @@ function GenerateModel({ project }: { project: Project }) {
 
             {photo ? (
               <Group title="3 · MODEL">
-                <ChipGroup label="AI model" testIDPrefix="ai-model" options={modelOptions} value={model} onSelect={setModel} />
+                <ChipGroup label="Engine" testIDPrefix="ai-engine" options={engineOptions} value={engine} onSelect={(k) => setEngine(k as Engine)} />
+                {engine === 'free-gpu' ? (
+                  <>
+                    <ChipGroup label="Free model" testIDPrefix="free-engine" options={FREE_3D_ENGINES.map((e) => ({ key: e.key, label: e.label }))} value={freeModel} onSelect={(k) => setFreeModel(k as FreeEngine3D)} />
+                    <Note>
+                      {freeInfo.detail}. Runs on a free Hugging Face GPU, paid for by nobody: each device gets a small daily allowance{hf.token ? ' (raised by your Hugging Face token)' : ''}, and busy times can mean a queue. Licence: {freeInfo.license}.
+                    </Note>
+                    <ToggleRow label="Try other free models if busy" hint="Moves on to the next free model when one is out of allowance or offline" value={fallback} onChange={setFallback} testID="free-fallback" />
+                  </>
+                ) : null}
+                {engine === 'relief' ? (
+                  <Note>
+                    Runs fully on this device, offline after a one-time ~70 MB model download. It cuts out the product, estimates depth and builds a solid 2.5D relief: the front matches your photo, the back is a mirror of the front, so it looks best from the front and at angles up to about 60°.
+                  </Note>
+                ) : null}
+                {engine === 'cloud' ? <ChipGroup label="AI model" testIDPrefix="ai-model" options={modelOptions} value={model} onSelect={setModel} /> : null}
                 <ChipGroup
                   label="Detail"
                   testIDPrefix="ai-quality"
@@ -165,15 +269,56 @@ function GenerateModel({ project }: { project: Project }) {
                   value={quality}
                   onSelect={setQuality}
                 />
-                <ToggleRow label="Textured (PBR)" hint="Bakes colour and material maps into the model" value={textured} onChange={setTextured} />
-                <Button label={submitLabel} icon="cpu" loading={!!submitting} disabled={!ready || !crop || !!submitting} onPress={() => void generate()} testID="generate-submit" />
-                {!ready ? <Note>Generation is disabled until the AI service is available (see the notice above).</Note> : <Note>Typical time: 1–4 minutes. You can leave this screen; the job keeps running.</Note>}
+                {engine === 'cloud' ? <ToggleRow label="Textured (PBR)" hint="Bakes colour and material maps into the model" value={textured} onChange={setTextured} /> : null}
+                <Button label={submitLabel} icon="cpu" loading={!!submitting || !!freeRun} disabled={!ready || !crop || !!submitting || !!freeRun} onPress={() => void generate()} testID="generate-submit" />
+                {engine === 'cloud' ? (
+                  !ready ? <Note>Generation is disabled until the AI service is available (see the notice above).</Note> : <Note>Typical time: 1–4 minutes. You can leave this screen; the job keeps running.</Note>
+                ) : (
+                  <Note>{engine === 'relief' ? 'Typical time: 10–60 seconds, depending on the device.' : 'Typical time: 1–3 minutes when a free GPU is available.'}</Note>
+                )}
               </Group>
             ) : null}
 
-            <Group title="GENERATIONS">
+            {freeRun ? <FreeRunCard title={freeRun.title} progress={freeRun.progress} onCancel={() => abort.current?.abort()} /> : null}
+            {freeFailure ? (
+              <FreeErrorCard message={freeFailure.message}>
+                {photo && crop ? <Button label="Try again" icon="refresh-cw" size="sm" variant="secondary" onPress={() => void generateFree(engine === 'relief' ? 'relief' : 'free-gpu')} testID="free-retry" /> : null}
+                {photo && crop && engine !== 'relief' ? <Button label="Make it on this device" icon="smartphone" size="sm" onPress={() => (setEngine('relief'), void generateFree('relief'))} testID="free-use-relief" /> : null}
+                {freeFailure.code === 'quota' && !hf.token ? <Button label="Add free HF token" icon="key" size="sm" variant="ghost" onPress={() => router.push('/profile')} /> : null}
+              </FreeErrorCard>
+            ) : null}
+
+            {freeModels.length ? (
+              <Group title="FREE MODELS">
+                {freeModels.map((m) => (
+                  <View key={m.id} style={styles.freeItem} testID={`free-model-${m.id}`}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <AppText variant="bodyMedium" numberOfLines={1}>
+                        {m.name}
+                      </AppText>
+                      <AppText variant="caption" tone="muted">
+                        {new Date(m.createdAt).toLocaleString()}
+                      </AppText>
+                    </View>
+                    {m.model === 'free/relief' ? <Badge label="2.5D" /> : <Badge label="360°" tone="success" />}
+                    <Button
+                      label="Use in studio"
+                      icon="box"
+                      size="sm"
+                      onPress={() => {
+                        setPendingModel(project.id, m.id);
+                        goBack();
+                      }}
+                      testID="free-use"
+                    />
+                  </View>
+                ))}
+              </Group>
+            ) : null}
+
+            <Group title="CLOUD API GENERATIONS">
               {ai.loading ? <ActivityIndicator color={colors.cyan} /> : null}
-              {!ai.loading && ai.jobs.length === 0 ? <Note>{ai.cloud ? 'No generations for this project yet.' : 'Generations appear here once you use a cloud account.'}</Note> : null}
+              {!ai.loading && ai.jobs.length === 0 ? <Note>{ai.cloud ? 'No cloud generations for this project yet.' : 'Optional: paid cloud AI providers need a cloud account and server keys. The free engines above need neither.'}</Note> : null}
               {ai.jobs.map((job) => (
                 <JobCard
                   key={job.id}
@@ -201,4 +346,5 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, paddingBottom: spacing.xxxl, alignItems: 'center' },
   column: { width: '100%', maxWidth: 620, gap: spacing.lg },
   row: { flexDirection: 'row', gap: spacing.sm },
+  freeItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.04)' },
 });

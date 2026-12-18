@@ -45,6 +45,28 @@ npm run build:renderer   # after changing the 3D engine: rebuilds the mobile vid
 
 Product shapes are parametric forms (card, box, bottle, can, orb) with the product photo applied, or a 3D model (Phase 3).
 
+## Free AI (no API keys, no subscriptions)
+
+Every AI feature has a free path that needs no SPIN3D backend, no account, no paid key and works in on-device mode. Costs: $0 to you and to users.
+
+| Feature | Free engine | Where it runs | Licence |
+|---|---|---|---|
+| 3D model, 360° | **TRELLIS.2** (Microsoft); fallbacks **Hunyuan3D 2**, **Stable Fast 3D** | Public Hugging Face Spaces on free ZeroGPU, called directly from the user's device (`@gradio/client`) | MIT · Tencent Hunyuan Community (excludes EU/UK/South Korea) · Stability AI Community |
+| 3D model, 2.5D relief | **ORMBG** background removal + **Depth Anything V2 Small** depth, turned into a closed textured GLB by `src/features/free/relief.ts` | Entirely on the device (transformers.js + ONNX Runtime WebAssembly); ~70 MB of models downloaded once from huggingface.co and cached | Apache-2.0 (both models) |
+| AI video | **LTX-Video** (Lightricks, distilled) image-to-video from a frame rendered from the 3D scene | Public Hugging Face Space on free ZeroGPU | LTX-Video Open Weights License |
+| 3D-to-video MP4 | SPIN3D's own renderer (unchanged) | On the device | — |
+
+How it is built: one self-contained page (`src/features/free/page/entry.ts`, built automatically on `npm install`, or by `npm run build:free-ai`; the build output is not committed) runs in a hidden same-origin iframe on web (`public/ai/index.html`, with the ONNX Runtime WebAssembly served next to it) and in a hidden WebView on iOS/Android (`freeAiHtml.generated.ts`; there the ONNX Runtime files come from the jsDelivr CDN, pinned to the bundled version). Results are validated (glTF / MP4 headers) and stored like any other model or video.
+
+**Limitations you should know about:**
+- **Free GPU allowance.** Hugging Face gives each visitor a small daily ZeroGPU allowance per IP (anonymous) or per account. When it is used up, SPIN3D says so and offers the on-device relief instead. A free Hugging Face token (Profile → Free AI; "Read" access) raises the allowance; it is stored only on the device and sent only to Hugging Face. No payment is involved, but HF Pro would raise it further — SPIN3D never asks for that.
+- **Community-hosted.** These Spaces are run by their owners, not by SPIN3D: they can queue, sleep, change their API or be removed. Errors are reported per model, with automatic fallback to the next free model.
+- **Relief is 2.5D.** A single photo shows one side, so the relief's back is a mirror of the front (mirrored label text). It looks right from the front and at angles up to about 60°; use TRELLIS.2 for a full 360° model.
+- **AI video is generated.** LTX-Video is 512–704 px, 2–5 s, and can alter details such as label text. For exact, full-resolution product videos use Render from 3D (free, unlimited, on-device).
+- **Tested here:** relief generation end-to-end in the web app (GLB built, saved, loaded in the studio) and the Space calls up to the Space's quota answer. This build machine's shared IP has no free GPU allowance left, so a finished TRELLIS.2 model was not produced here (an LTX-Video clip was, earlier, from the same Space API). The iOS/Android WebView path builds but was not run on a device.
+
+The paid fal.ai / Meshy backend below stays optional; its engines only appear in the app once it is deployed and configured.
+
 ## AI generation & video (Phase 3)
 
 Workflow: **Upload → Crop → Generate 3D → Customize → Look → Animate → Video → Preview → Export**, saved with the project.
@@ -56,7 +78,7 @@ Workflow: **Upload → Crop → Generate 3D → Customize → Look → Animate �
 - **AI video:** renders the first frame of the chosen shot at the target aspect ratio, uploads it, and runs **Kling 2.6 Pro** image-to-video (fal.ai) with the look's prompt (editable), 5 or 10 s.
 - **Preview & export:** in-app player; Download MP4 on web, the share sheet (TikTok, Instagram, Files…) and Save to Photos on mobile.
 
-### Backend setup (required for AI; 3D-to-video works without it)
+### Optional paid backend setup (the free engines above need none of this)
 
 Provider keys live only in the Edge Function's secrets — never in the app or `.env`. Run these from the repository root on your machine ([Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) via `npx supabase`; no Docker needed with `--use-api`):
 

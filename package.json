@@ -46,6 +46,8 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gradio/client": "^2.9.0",
+    "@huggingface/transformers": "^4.3.2",
     "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
     "@types/three": "^0.187.0",
@@ -65,7 +67,9 @@
     "lint": "expo lint",
     "test": "jest",
     "build:renderer": "node scripts/build-renderer.mjs",
-    "check:ai": "node scripts/check-ai-backend.mjs"
+    "check:ai": "node scripts/check-ai-backend.mjs",
+    "build:free-ai": "node scripts/build-free-ai.mjs",
+    "postinstall": "node scripts/build-free-ai.mjs"
   },
   "private": true,
   "jest": {

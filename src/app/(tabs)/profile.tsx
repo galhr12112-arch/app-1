@@ -9,8 +9,9 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useToast } from '@/components/feedback/Toast';
 import { QUALITY_LABELS } from '@/components/studio/engine/quality';
 import { TAB_BAR_SPACE } from '@/components/navigation/TabBar';
-import { AppText, Badge, ConfirmDialog, Screen, SectionHeader, Toggle } from '@/components/ui';
+import { AppText, Badge, Button, ConfirmDialog, Screen, SectionHeader, TextField, Toggle } from '@/components/ui';
 import { useAuth } from '@/features/auth/AuthProvider';
+import { useHfToken } from '@/features/free/hfToken';
 import { usePreferences } from '@/features/preferences/PreferencesProvider';
 import { useProjects } from '@/features/projects/ProjectsProvider';
 import { errorMessage } from '@/lib/errors';
@@ -119,6 +120,10 @@ export default function Profile() {
         </View>
       </Section>
 
+      <Section title="Free AI" delay={110}>
+        <FreeAiToken />
+      </Section>
+
       <Section title="Account" delay={120}>
         {isCloud ? (
           <Row icon="log-out" label="Sign out" onPress={() => setConfirm('signOut')} testID="profile-signout" />
@@ -172,6 +177,44 @@ export default function Profile() {
         onConfirm={() => run(removeAll, 'All projects deleted')}
       />
     </Screen>
+  );
+}
+
+/** Optional free Hugging Face token: more free GPU time for AI 3D and video. Stored only on this device. */
+function FreeAiToken() {
+  const { token, loaded, save } = useHfToken();
+  const toast = useToast();
+  const [value, setValue] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = async (v: string | null) => {
+    setSaving(true);
+    try {
+      await save(v);
+      setValue('');
+      toast.show(v ? 'Token saved on this device' : 'Token removed');
+    } catch (e) {
+      toast.show(errorMessage(e), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <View style={{ padding: spacing.md, gap: spacing.sm }}>
+      <AppText variant="caption" tone="secondary">
+        AI 3D and video run free on Hugging Face GPUs with a small allowance per device. A free Hugging Face account token (Settings → Access Tokens, “Read”) raises it. No payment involved. It is stored only on this device and sent only to Hugging Face.
+      </AppText>
+      {loaded && token ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Badge label={`Token saved · ${token.slice(0, 6)}…`} tone="success" />
+          <Button label="Remove" size="sm" variant="secondary" loading={saving} onPress={() => void submit(null)} testID="hf-token-remove" />
+        </View>
+      ) : (
+        <>
+          <TextField label="Hugging Face token (optional)" value={value} onChangeText={setValue} placeholder="hf_…" autoCapitalize="none" autoCorrect={false} secureTextEntry testID="hf-token-input" />
+          <Button label="Save token" size="sm" variant="secondary" disabled={!value.trim()} loading={saving} onPress={() => void submit(value)} style={{ alignSelf: 'flex-start' }} testID="hf-token-save" />
+        </>
+      )}
+    </View>
   );
 }
 

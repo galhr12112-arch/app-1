@@ -53,3 +53,7 @@ supabase/.branches/
 supabase/functions/.env
 ai-check-*.glb
 ai-check-*.mp4
+
+# Free AI page: generated on npm install (scripts/build-free-ai.mjs)
+public/ai/
+src/features/free/freeAiHtml.generated.ts

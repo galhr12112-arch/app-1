@@ -44,7 +44,7 @@ const SLIDES: Slide[] = [
     icon: 'zap',
     eyebrow: 'AI & video',
     title: 'From photo to\ncinematic ad.',
-    body: 'Turn a product photo into a real 3D model with AI (cloud account), apply a creative look, and export ad-ready videos for TikTok, Reels and YouTube.',
+    body: 'Turn a product photo into a 3D model with free AI, apply a creative look, and export ad-ready videos for TikTok, Reels and YouTube.',
   },
 ];
 
