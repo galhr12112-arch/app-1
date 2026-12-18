@@ -136,15 +136,30 @@ function StudioEditor({ project }: { project: Project }) {
 
   // A model picked on the Generate screen ("Use in studio").
   const { commit } = studio;
+  const [continueTo, setContinueTo] = useState<'commercial' | null>(null);
   useFocusEffect(
     useCallback(() => {
-      const assetId = takePendingModel(project.id);
-      if (assetId) {
-        commit((d) => applyModelAsset(d, assetId));
+      const pending = takePendingModel(project.id);
+      if (pending) {
+        commit((d) => applyModelAsset(d, pending.assetId));
         setTab('product');
+        if (pending.then) setContinueTo(pending.then);
       }
     }, [commit, project.id]),
   );
+  // Asked from the commercial screen: save the scene with the new model, then go back there.
+  useEffect(() => {
+    if (!continueTo || !studio.dirty) return;
+    let alive = true;
+    void save().then((ok) => {
+      if (!alive) return;
+      setContinueTo(null);
+      if (ok) router.push(`/${continueTo}/${project.id}`);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [continueTo, studio.dirty, save, project.id]);
 
   const importModel = async () => {
     setImporting(true);
@@ -185,6 +200,10 @@ function StudioEditor({ project }: { project: Project }) {
   const openVideo = async () => {
     if (studio.dirty && !(await save())) return;
     router.push(`/video/${project.id}`);
+  };
+  const openCommercial = async () => {
+    if (studio.dirty && !(await save())) return;
+    router.push(`/commercial/${project.id}`);
   };
 
   usePreventRemove(studio.dirty, ({ repeat }) => setLeaveAction(() => repeat));
@@ -261,7 +280,7 @@ function StudioEditor({ project }: { project: Project }) {
         />
       ) : null}
       {tab === 'animate' ? <AnimatePanel studio={studio} /> : null}
-      {tab === 'video' ? <VideoPanel project={project} dirty={studio.dirty} onCreate={() => void openVideo()} /> : null}
+      {tab === 'video' ? <VideoPanel project={project} dirty={studio.dirty} onCreate={() => void openVideo()} onCommercial={() => void openCommercial()} /> : null}
     </View>
   );
 

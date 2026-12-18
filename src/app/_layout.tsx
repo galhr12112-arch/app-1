@@ -66,6 +66,7 @@ function RootNavigator() {
         <Stack.Screen name="studio/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="generate/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="video/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="commercial/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="new-project" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="roadmap" options={{ animation: 'slide_from_right' }} />
       </Stack.Protected>

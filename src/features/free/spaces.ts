@@ -15,6 +15,10 @@ export interface SpaceCall {
   pick: (data: unknown[]) => SpaceFile | null;
   /** Rough GPU time in seconds, for the progress estimate. */
   expectedSeconds: number;
+  /** Endpoint to call first so the Space keeps per-user state (TRELLIS stores work per session). */
+  session?: string;
+  /** The Space's own photo preparation (background removal, centring); its output replaces the photo. */
+  preprocess?: { endpoint: string; arg: string };
 }
 
 export interface SpaceFile {
@@ -34,6 +38,7 @@ export interface FreeEngineInfo {
 }
 
 export const FREE_3D_ENGINES: FreeEngineInfo[] = [
+  { key: 'trellis', label: 'TRELLIS', space: 'trellis-community/TRELLIS', detail: 'Full 360° textured model, works without an account', license: 'MIT' },
   { key: 'trellis2', label: 'TRELLIS.2', space: 'microsoft/TRELLIS.2', detail: 'Best quality, full 360° textured model', license: 'MIT' },
   { key: 'hunyuan3d2', label: 'Hunyuan3D 2', space: 'tencent/Hunyuan3D-2', detail: 'Detailed shape and texture', license: 'Tencent Hunyuan Community License (not for use in the EU, UK or South Korea)' },
   { key: 'sf3d', label: 'Stable Fast 3D', space: 'stabilityai/stable-fast-3d', detail: 'Fastest, simpler shape', license: 'Stability AI Community License' },
@@ -53,6 +58,28 @@ const asFile = (v: unknown): SpaceFile | null => {
 export function space3DCall(req: Pick<Space3DRequest, 'engine' | 'detail'>): SpaceCall {
   const high = req.detail === 'high';
   switch (req.engine) {
+    case 'trellis':
+      return {
+        space: 'trellis-community/TRELLIS',
+        endpoint: '/generate_and_extract_glb',
+        session: '/start_session',
+        preprocess: { endpoint: '/preprocess_image', arg: 'image' },
+        args: {
+          image: IMAGE,
+          multiimages: [],
+          seed: 0,
+          ss_guidance_strength: 7.5,
+          ss_sampling_steps: 12,
+          slat_guidance_strength: 3,
+          slat_sampling_steps: 12,
+          multiimage_algo: 'stochastic',
+          mesh_simplify: high ? 0.9 : 0.95,
+          texture_size: high ? 2048 : 1024,
+        },
+        // [preview video, model viewer GLB, download GLB]
+        pick: (d) => asFile(d[2]) ?? asFile(d[1]),
+        expectedSeconds: high ? 60 : 40,
+      };
     case 'trellis2':
       return {
         space: 'microsoft/TRELLIS.2',
@@ -150,6 +177,14 @@ export function spaceVideoCall(req: SpaceVideoRequest): SpaceCall {
 export function classifySpaceError(raw: string, hasToken: boolean): { code: FreeAiErrorCode; message: string } {
   const text = raw || 'Unknown error';
   const lower = text.toLowerCase();
+  if (lower.includes('gpu duration') && lower.includes('larger than the maximum')) {
+    return {
+      code: 'quota',
+      message: hasToken
+        ? 'This model needs more free GPU time per run than your Hugging Face account allows.'
+        : 'This model needs more GPU time per run than free use without an account allows. Adding a free Hugging Face token in Profile may allow it.',
+    };
+  }
   if (lower.includes('zerogpu') || lower.includes('quota') || lower.includes('runs limit')) {
     const wait = /try again in ([0-9:]+)/i.exec(text)?.[1];
     const when = wait && wait !== '0:00:00' ? ` Try again in ${wait}.` : ' The allowance refills over time, so try again later.';

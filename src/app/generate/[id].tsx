@@ -20,7 +20,7 @@ import { useGenerationJobs } from '@/features/ai/useGenerationJobs';
 import { useThirdPartyAiConsent } from '@/features/free/consent';
 import { useHfToken } from '@/features/free/hfToken';
 import { FREE_MODEL_LABELS } from '@/features/free/labels';
-import { FreeAiError, type FreeAiProgress, type FreeEngine3D } from '@/features/free/protocol';
+import { FreeAiError, type FreeAiProgress, type FreeEngine3D, type ReliefRequest } from '@/features/free/protocol';
 import { saveFreeModel } from '@/features/free/save';
 import { FREE_3D_ENGINES } from '@/features/free/spaces';
 import { useFreeAi } from '@/features/free/useFreeAi';
@@ -34,7 +34,7 @@ import { colors, spacing } from '@/theme';
 const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
 export default function GenerateRoute() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, then } = useLocalSearchParams<{ id: string; then?: string }>();
   const project = useProject(id);
   const { isLoading } = useProjects();
   if (!project) {
@@ -44,7 +44,7 @@ export default function GenerateRoute() {
       </SafeAreaView>
     );
   }
-  return <GenerateModel key={project.id} project={project} />;
+  return <GenerateModel key={project.id} project={project} then={then === 'commercial' ? 'commercial' : undefined} />;
 }
 
 type Quality = 'standard' | 'high';
@@ -52,14 +52,15 @@ type Quality = 'standard' | 'high';
 type Engine = 'free-gpu' | 'relief' | 'cloud';
 type FreeFailure = { message: string; code: string };
 
-function GenerateModel({ project }: { project: Project }) {
+function GenerateModel({ project, then }: { project: Project; then?: 'commercial' }) {
   const { putFile, updateAssets } = useProjects();
   const free = useFreeAi();
   const hf = useHfToken();
   const consent = useThirdPartyAiConsent();
   const [engine, setEngine] = useState<Engine>('free-gpu');
-  const [freeModel, setFreeModel] = useState<FreeEngine3D>('trellis2');
+  const [freeModel, setFreeModel] = useState<FreeEngine3D>('trellis');
   const [fallback, setFallback] = useState(true);
+  const [reliefShape, setReliefShape] = useState<NonNullable<ReliefRequest['shape']>>('auto');
   const [freeRun, setFreeRun] = useState<{ title: string; progress: FreeAiProgress | null } | null>(null);
   const [freeFailure, setFreeFailure] = useState<FreeFailure | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -127,7 +128,7 @@ function GenerateModel({ project }: { project: Project }) {
       if (which === 'relief') {
         modelKey = 'free/relief';
         setFreeRun({ title: FREE_MODEL_LABELS[modelKey], progress: null });
-        result = await free.relief({ image: cropped.uri, detail: quality }, { onProgress, signal: controller.signal });
+        result = await free.relief({ image: cropped.uri, detail: quality, shape: reliefShape }, { onProgress, signal: controller.signal });
       } else {
         const first = only ?? freeModel;
         const order = fallback && !only ? [first, ...FREE_3D_ENGINES.map((e) => e.key).filter((k) => k !== first)] : [first];
@@ -259,9 +260,24 @@ function GenerateModel({ project }: { project: Project }) {
                   </>
                 ) : null}
                 {engine === 'relief' ? (
-                  <Note>
-                    Runs fully on this device, offline after a one-time ~70 MB model download. It cuts out the product, estimates depth and builds a solid 2.5D relief: the front matches your photo, the back is a mirror of the front, so it looks best from the front and at angles up to about 60°.
-                  </Note>
+                  <>
+                    <ChipGroup
+                      label="Body shape"
+                      testIDPrefix="relief-shape"
+                      options={[
+                        { key: 'auto', label: 'Auto' },
+                        { key: 'round', label: 'Round' },
+                        { key: 'soft', label: 'Soft' },
+                        { key: 'boxy', label: 'Boxy' },
+                        { key: 'flat', label: 'Flat' },
+                      ]}
+                      value={reliefShape}
+                      onSelect={setReliefShape}
+                    />
+                    <Note>
+                      Runs fully on this device, offline after a one-time ~70 MB model download. It cuts out the product (ORMBG), estimates depth (Depth Anything V2) and builds a closed 3D body: the volume is inflated from the product’s outline (round bottles, soft bags, boxy cartons) and shaped by the depth estimate. The front is your photo; the back and hidden sides cannot be seen in one photo, so they are inferred (smooth, the product’s colours, no text). Auto picks the shape from how the depth estimate curves. For a full 360° model, use TRELLIS on a free GPU.
+                    </Note>
+                  </>
                 ) : null}
                 {engine === 'cloud' ? <ChipGroup label="AI model" testIDPrefix="ai-model" options={modelOptions} value={model} onSelect={setModel} /> : null}
                 <ChipGroup
@@ -305,13 +321,13 @@ function GenerateModel({ project }: { project: Project }) {
                         {new Date(m.createdAt).toLocaleString()}
                       </AppText>
                     </View>
-                    {m.model === 'free/relief' ? <Badge label="2.5D" /> : <Badge label="360°" tone="success" />}
+                    {m.model === 'free/relief' ? <Badge label="3D · inferred back" /> : <Badge label="360°" tone="success" />}
                     <Button
-                      label="Use in studio"
+                      label={then === 'commercial' ? 'Use in commercial' : 'Use in studio'}
                       icon="box"
                       size="sm"
                       onPress={() => {
-                        setPendingModel(project.id, m.id);
+                        setPendingModel(project.id, m.id, then);
                         goBack();
                       }}
                       testID="free-use"

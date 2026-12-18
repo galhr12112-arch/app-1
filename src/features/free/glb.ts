@@ -130,3 +130,94 @@ export function isGlb(bytes: Uint8Array): boolean {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return dv.getUint32(0, true) === 0x46546c67 && dv.getUint32(4, true) === 2 && dv.getUint32(8, true) <= bytes.byteLength;
 }
+
+export interface GlbDocument {
+  json: Record<string, unknown> & {
+    bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number; target?: number }[];
+    buffers?: { byteLength: number; uri?: string }[];
+    images?: { bufferView?: number; mimeType?: string; uri?: string }[];
+    materials?: Record<string, unknown>[];
+  };
+  bin: Uint8Array;
+}
+
+/** Splits a GLB into its JSON and binary chunks. */
+export function readGlb(bytes: Uint8Array): GlbDocument {
+  if (!isGlb(bytes)) throw new Error('Not a binary glTF file.');
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLen)));
+  let bin: Uint8Array = new Uint8Array(0);
+  const binHeader = 20 + jsonLen;
+  if (binHeader + 8 <= bytes.byteLength && dv.getUint32(binHeader + 4, true) === 0x004e4942) {
+    const binLen = dv.getUint32(binHeader, true);
+    bin = bytes.subarray(binHeader + 8, binHeader + 8 + binLen);
+  }
+  return { json, bin };
+}
+
+/** Writes a GLB from JSON and a binary chunk (buffer 0). */
+export function writeGlbDocument(doc: GlbDocument): Uint8Array {
+  let jsonBytes = new TextEncoder().encode(JSON.stringify(doc.json));
+  const jsonLen = align4(jsonBytes.byteLength);
+  if (jsonLen > jsonBytes.byteLength) {
+    const padded = new Uint8Array(jsonLen).fill(0x20);
+    padded.set(jsonBytes);
+    jsonBytes = padded;
+  }
+  const binLen = align4(doc.bin.byteLength);
+  const total = 12 + 8 + jsonLen + (binLen ? 8 + binLen : 0);
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, total, true);
+  dv.setUint32(12, jsonLen, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  out.set(jsonBytes, 20);
+  if (binLen) {
+    const p = 20 + jsonLen;
+    dv.setUint32(p, binLen, true);
+    dv.setUint32(p + 4, 0x004e4942, true);
+    out.set(doc.bin, p + 8);
+  }
+  return out;
+}
+
+/**
+ * Replaces one embedded image (and optionally patches materials) by rebuilding buffer 0 with
+ * every buffer view copied over, so accessors and other images stay valid.
+ */
+export function replaceGlbImage(
+  bytes: Uint8Array,
+  imageIndex: number,
+  image: { bytes: Uint8Array; mimeType: 'image/jpeg' | 'image/png' },
+  patchMaterial?: (material: Record<string, unknown>, index: number) => void,
+): Uint8Array {
+  const doc = readGlb(bytes);
+  const views = doc.json.bufferViews ?? [];
+  const img = doc.json.images?.[imageIndex];
+  if (!img || img.bufferView === undefined) throw new Error('The model has no embedded image to replace.');
+  const parts: Uint8Array[] = [];
+  let offset = 0;
+  const newViews = views.map((v, i) => {
+    const data = i === img.bufferView ? image.bytes : doc.bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength);
+    const view = { ...v, byteOffset: offset, byteLength: data.byteLength };
+    parts.push(data);
+    const padded = align4(data.byteLength);
+    if (padded > data.byteLength) parts.push(new Uint8Array(padded - data.byteLength));
+    offset += padded;
+    return view;
+  });
+  const bin = new Uint8Array(offset);
+  let p = 0;
+  for (const part of parts) {
+    bin.set(part, p);
+    p += part.byteLength;
+  }
+  img.mimeType = image.mimeType;
+  doc.json.bufferViews = newViews;
+  doc.json.buffers = [{ byteLength: offset }];
+  doc.json.materials?.forEach((m, i) => patchMaterial?.(m, i));
+  return writeGlbDocument({ json: doc.json, bin });
+}

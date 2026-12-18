@@ -278,6 +278,18 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
               </Group>
             ) : null}
 
+            <Pressable onPress={() => router.push(`/commercial/${project.id}`)} style={styles.promo} accessibilityRole="button" accessibilityLabel="Direct a cinematic commercial" testID="video-open-commercial">
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyMedium">Cinematic commercial</AppText>
+                <AppText variant="caption" tone="secondary">
+                  Multi-shot advert with styled sets, lighting cues, close-ups and a hero shot.
+                </AppText>
+              </View>
+              <AppText variant="caption" style={{ color: colors.cyan }}>
+                Open ›
+              </AppText>
+            </Pressable>
+
             <ChipGroup
               label="Video type"
               testIDPrefix="video-mode"
@@ -449,4 +461,5 @@ const styles = StyleSheet.create({
   fill: { height: '100%', backgroundColor: colors.cyan },
   videoRow: { flexDirection: 'row', alignItems: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   videoRowActive: { borderColor: colors.cyan },
+  promo: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.cyan, backgroundColor: colors.cyanSoft },
 });

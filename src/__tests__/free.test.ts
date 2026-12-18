@@ -1,6 +1,6 @@
-import { isGlb, writeGlb } from '@/features/free/glb';
+import { isGlb, readGlb, replaceGlbImage, writeGlb } from '@/features/free/glb';
 import { isHfToken } from '@/features/free/hfToken';
-import { buildReliefMesh, distanceToEdge, largestComponent, maskBounds, ReliefError } from '@/features/free/relief';
+import { buildBackTexture, buildReliefMesh, chooseShape, distanceToEdge, inflateSilhouette, largestComponent, maskBounds, ReliefError } from '@/features/free/relief';
 import { classifySpaceError, IMAGE, space3DCall, spaceVideoCall, videoSizeFor } from '@/features/free/spaces';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn() }));
@@ -79,7 +79,60 @@ describe('relief mesh', () => {
     expect(maxY - minY).toBeGreaterThan(0.85);
     expect(maxY - minY).toBeLessThanOrEqual(1.0001);
     expect(maxZ).toBeGreaterThan(0.08);
-    expect(minZ).toBeCloseTo(-maxZ, 5);
+    // The back is the inferred smooth volume: real depth, but without the front's depth detail.
+    expect(minZ).toBeLessThan(-0.08);
+    expect(-minZ).toBeLessThanOrEqual(maxZ * 1.05);
+    // UVs: front in the left half of the atlas, back in the right half.
+    let left = 0;
+    let right = 0;
+    for (let v = 0; v < uvs.length; v += 2) {
+      expect(uvs[v]).toBeGreaterThanOrEqual(0);
+      expect(uvs[v]).toBeLessThanOrEqual(1);
+      if (uvs[v] <= 0.5) left++;
+      else right++;
+    }
+    expect(right).toBeGreaterThan(0);
+    expect(left).toBeGreaterThan(right); // front + walls
+  });
+
+  it('inflates a strip into a circular cross-section', () => {
+    // A 9-cell-wide horizontal strip: √h across it should follow √(a² − x²) with a ≈ 5 cells.
+    const gw = 60;
+    const gh = 11;
+    const inside = new Uint8Array(gw * gh);
+    for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) inside[y * gw + x] = 1;
+    const h = inflateSilhouette(inside, gw, gh, 2000);
+    const mid = (row: number) => Math.sqrt(h[row * gw + 30]);
+    expect(mid(5)).toBeCloseTo(5, 0); // centre: radius of a 10-cell span (outline cells at 0 and 10)
+    expect(mid(5)).toBeGreaterThan(mid(3));
+    expect(mid(3)).toBeCloseTo(Math.sqrt(25 - 4), 0);
+  });
+
+  it('gives round products real depth and flat ones a slim body', () => {
+    const round = buildReliefMesh(scene(), { resolution: 80, shape: 'round' });
+    const flat = buildReliefMesh(scene(), { resolution: 80, shape: 'flat' });
+    // The ellipse is half as wide as it is tall, so a round body is about 0.5 of the height deep.
+    expect(round.metrics.thicknessRatio).toBeGreaterThan(0.42);
+    expect(flat.metrics.thicknessRatio).toBeLessThan(round.metrics.thicknessRatio * 0.5);
+    expect(round.metrics.shape).toBe('round');
+    // The test depth bump matches a rounded body, so auto picks a rounded profile.
+    const auto = buildReliefMesh(scene(), { resolution: 80 });
+    expect(auto.metrics.depthAgreement).toBeGreaterThan(0.6);
+    expect(auto.metrics.shape).toBe('round');
+    expect(chooseShape(0.1)).toBe('boxy');
+  });
+
+  it('infers a back panel without the front text', () => {
+    // 20×10 crop: a white product with a black "text" stripe in the middle of row 5 only.
+    const w = 20;
+    const h = 10;
+    const front = new Uint8ClampedArray(w * h * 4);
+    const mask = new Float32Array(w * h).fill(1);
+    for (let i = 0; i < w * h; i++) front.set([240, 240, 240, 255], i * 4);
+    for (let x = 8; x < 12; x++) front.set([0, 0, 0, 255], (5 * w + x) * 4);
+    const back = buildBackTexture(front, mask, w, h);
+    expect(back[(5 * w + 10) * 4]).toBeGreaterThan(200); // the stripe is not copied
+    expect(back[3]).toBe(255);
   });
 
   it('puts the depth bump forward (nearer = larger z)', () => {
@@ -170,5 +223,27 @@ describe('free Spaces', () => {
     expect(isHfToken('hf_abcdefghijklmnopqrstuvwxyz12')).toBe(true);
     expect(isHfToken('sk-123')).toBe(false);
     expect(isHfToken('hf_short')).toBe(false);
+  });
+});
+
+describe('GLB patching', () => {
+  it('replaces the texture and patches materials without breaking buffers', () => {
+    const mesh = buildReliefMesh(scene(), { resolution: 30 });
+    const glb = writeGlb(mesh, { bytes: new Uint8Array([0xff, 0xd8, 1, 2, 3]), mimeType: 'image/jpeg' });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9, 9, 9, 9]);
+    const out = replaceGlbImage(glb, 0, { bytes: png, mimeType: 'image/png' }, (m) => {
+      (m.pbrMetallicRoughness as Record<string, unknown>).metallicFactor = 0;
+    });
+    expect(isGlb(out)).toBe(true);
+    const doc = readGlb(out);
+    const view = doc.json.bufferViews![doc.json.images![0].bufferView!];
+    expect(Array.from(doc.bin.subarray(view.byteOffset!, view.byteOffset! + view.byteLength))).toEqual(Array.from(png));
+    expect(doc.json.images![0].mimeType).toBe('image/png');
+    expect((doc.json.materials![0].pbrMetallicRoughness as Record<string, unknown>).metallicFactor).toBe(0);
+    // Geometry survived: positions are byte-identical.
+    const before = readGlb(glb);
+    const pv0 = before.json.bufferViews![0];
+    const pv1 = doc.json.bufferViews![0];
+    expect(Array.from(doc.bin.subarray(pv1.byteOffset!, pv1.byteOffset! + pv1.byteLength))).toEqual(Array.from(before.bin.subarray(pv0.byteOffset!, pv0.byteOffset! + pv0.byteLength)));
   });
 });

@@ -1,3 +1,4 @@
+import type { QcReport } from '@/features/commercial/qc';
 import type { VideoFormat } from '@/features/projects/assets';
 import type { SceneDocument } from '@/features/studio/types';
 
@@ -25,4 +26,6 @@ export interface RenderedFile {
   bytes?: ArrayBuffer;
   uri?: string;
   byteLength: number;
+  /** Quality-control report (commercial renders). */
+  report?: QcReport;
 }

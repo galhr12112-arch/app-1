@@ -4,12 +4,14 @@
  * SPIN3D server or paid API key is involved.
  */
 
-export type FreeEngine3D = 'trellis2' | 'hunyuan3d2' | 'sf3d';
+export type FreeEngine3D = 'trellis' | 'trellis2' | 'hunyuan3d2' | 'sf3d';
 
 export interface ReliefRequest {
   /** Image URL the page can fetch (blob:, data:, http(s):). */
   image: string;
   detail: 'standard' | 'high';
+  /** Cross-section of the reconstructed body; 'auto' decides from the depth estimate. */
+  shape?: 'auto' | 'round' | 'soft' | 'boxy' | 'flat';
 }
 
 export interface Space3DRequest {

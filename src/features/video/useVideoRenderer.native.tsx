@@ -3,6 +3,8 @@ import { useMemo, useRef, useState, type ComponentType, type Ref } from 'react';
 import { StyleSheet } from 'react-native';
 import { WebView as RNWebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 
+import type { CommercialWireJob } from '@/features/commercial/render';
+
 import type { RenderedFile, RenderJob, StillJob } from './types';
 import type { FromRenderer, ToRenderer } from './webview/protocol';
 import { RENDERER_HTML } from './webview/rendererHtml.generated';
@@ -47,16 +49,16 @@ export function useVideoRenderer() {
 
   const api = useMemo(() => {
     const send = (msg: ToRenderer) => ref.current?.injectJavaScript(`window.__spin3d && window.__spin3d.receive(${JSON.stringify(msg)}); true;`);
-    const start = (kind: 'render' | 'still', job: RenderJob | StillJob, onProgress?: (p: number) => void, signal?: AbortSignal) =>
+    const start = (kind: 'render' | 'still' | 'commercial', job: RenderJob | StillJob | CommercialWireJob, onProgress?: (p: number) => void, signal?: AbortSignal) =>
       new Promise<RenderedFile>((resolve, reject) => {
         const id = `${Date.now().toString(36)}${(counter++).toString(36)}`;
-        const file = new File(Paths.cache, `render-${id}.${kind === 'render' ? 'mp4' : 'jpg'}`);
+        const file = new File(Paths.cache, `render-${id}.${kind === 'still' ? 'jpg' : 'mp4'}`);
         pending.current.set(id, { file, onProgress, resolve, reject, writes: Promise.resolve() });
         signal?.addEventListener('abort', () => send({ type: 'cancel', id }));
         void (async () => {
           try {
             const prepared = { ...job, photoUri: await inline(job.photoUri, 'image/jpeg'), modelUri: await inline(job.modelUri, 'model/gltf-binary') };
-            send(kind === 'render' ? { type: 'render', id, job: prepared as RenderJob } : { type: 'still', id, job: prepared as StillJob });
+            send(kind === 'render' ? { type: 'render', id, job: prepared as RenderJob } : kind === 'commercial' ? { type: 'commercial', id, job: prepared as CommercialWireJob } : { type: 'still', id, job: prepared as StillJob });
           } catch (e) {
             pending.current.delete(id);
             reject(e instanceof Error ? e : new Error(String(e)));
@@ -66,6 +68,8 @@ export function useVideoRenderer() {
     return {
       renderVideo: (job: RenderJob, opts: { onProgress?: (p: number) => void; signal?: AbortSignal }) => start('render', job, opts.onProgress, opts.signal),
       renderFrame: (job: StillJob) => start('still', job),
+      /** Cinematic commercial: rendered, encoded and quality-checked in the WebView. */
+      renderCommercial: (job: CommercialWireJob, opts: { onProgress?: (p: number) => void; signal?: AbortSignal }) => start('commercial', job, opts.onProgress, opts.signal),
     };
   }, []);
 
@@ -80,6 +84,8 @@ export function useVideoRenderer() {
       setStatus(msg.webcodecs && msg.webgl ? 'ready' : 'unsupported');
       return;
     }
+    if (msg.type.startsWith('preview-')) return;
+    if (!('id' in msg)) return;
     const all = msg.id === '*' ? [...pending.current.entries()] : [];
     if (msg.type === 'error' && all.length) {
       for (const [id, p] of all) {
@@ -104,7 +110,7 @@ export function useVideoRenderer() {
     } else if (msg.type === 'done') {
       pending.current.delete(msg.id);
       p.writes.then(
-        () => p.resolve({ uri: p.file.uri, byteLength: msg.bytes }),
+        () => p.resolve({ uri: p.file.uri, byteLength: msg.bytes, report: msg.report }),
         (err: unknown) => p.reject(err instanceof Error ? err : new Error('Could not save the render.')),
       );
     } else if (msg.type === 'error') {

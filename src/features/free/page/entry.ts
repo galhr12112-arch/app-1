@@ -11,7 +11,8 @@ import { env, pipeline, RawImage } from '@huggingface/transformers';
 
 import { writeGlb } from '../glb';
 import { FREE_CHUNK_BYTES, type FreeAiErrorCode, type FromFreeAi, type ToFreeAi } from '../protocol';
-import { buildReliefMesh, ReliefError } from '../relief';
+import { reprojectPhoto } from './reproject';
+import { buildBackTexture, buildReliefMesh, refineMask, ReliefError, smoothOutlineBand, type ReliefShape } from '../relief';
 import { classifySpaceError, IMAGE, space3DCall, spaceVideoCall, type SpaceCall } from '../spaces';
 
 declare const __ORT_WASM_CDN__: string;
@@ -127,7 +128,7 @@ function loadPipe(key: keyof typeof MODELS, onProgress: (loaded: number, total: 
   return pipes[key]!;
 }
 
-async function relief(id: string, image: string, detail: 'standard' | 'high') {
+async function relief(id: string, image: string, detail: 'standard' | 'high', shape: ReliefShape = 'auto') {
   const progress = (stage: string, p: number | null) => post({ type: 'progress', id, stage, p });
   progress('Preparing photo', 0.02);
   const blob = await loadImageBlob(image);
@@ -152,9 +153,11 @@ async function relief(id: string, image: string, detail: 'standard' | 'high') {
   progress('Cutting out the product', 0.55);
   const cutImg = (await cut(raw)) as RawImage;
   checkAbort(id);
-  const mask = new Float32Array(width * height);
+  const rawMask = new Float32Array(width * height);
   const cd = cutImg.data;
-  for (let i = 0; i < mask.length; i++) mask[i] = cd[i * 4 + 3] / 255;
+  for (let i = 0; i < rawMask.length; i++) rawMask[i] = cd[i * 4 + 3] / 255;
+  const refined = refineMask(rawMask, rgba, width, height);
+  const mask = refined.mask;
 
   progress('Estimating depth', 0.7);
   const depthOut = (await dep(raw)) as { depth: RawImage };
@@ -162,51 +165,100 @@ async function relief(id: string, image: string, detail: 'standard' | 'high') {
   const dimg = depthOut.depth;
   const depth = dimg.width === width && dimg.height === height ? dimg.data : (await dimg.resize(width, height)).data;
 
-  progress('Building the 3D mesh', 0.85);
+  progress('Building the 3D volume', 0.85);
   let mesh;
   try {
-    mesh = buildReliefMesh({ width, height, mask, depth }, { resolution: detail === 'high' ? 220 : 150 });
+    mesh = buildReliefMesh({ width, height, mask, depth }, { resolution: detail === 'high' ? 240 : 170, shape });
   } catch (e) {
     throw new Failure('input', e instanceof ReliefError ? e.message : 'Could not build a 3D shape from this photo.');
   }
 
-  // Texture: the photo cropped to the product, background pixels replaced by the nearest product
-  // colour along each row so the outline does not pick up the backdrop.
+  // Texture atlas at up to 2048 px per panel, from the full-resolution photo:
+  // left = the photo (observed front), right = the inferred back (colours only, no text).
+  progress('Texturing', 0.92);
   const { x, y, width: cw, height: ch } = mesh.crop;
-  const tex = document.createElement('canvas');
-  tex.width = cw;
-  tex.height = ch;
-  const tctx = tex.getContext('2d')!;
-  const crop = canvas.getContext('2d')!.getImageData(x, y, cw, ch);
-  const px = crop.data;
-  for (let row = 0; row < ch; row++) {
-    let last = -1;
-    const firstIn = (() => {
-      for (let col = 0; col < cw; col++) if (mask[(y + row) * width + x + col] > 0.5) return col;
-      return -1;
-    })();
+  const bmp = await createImageBitmap(blob);
+  const k = bmp.width / width; // photo pixels per analysis pixel
+  const texScale = Math.min(2048 / Math.max(cw, ch), k);
+  const tw = Math.max(8, Math.round(cw * texScale));
+  const th = Math.max(8, Math.round(ch * texScale));
+  const panel = document.createElement('canvas');
+  panel.width = tw;
+  panel.height = th;
+  const pctx = panel.getContext('2d')!;
+  pctx.imageSmoothingQuality = 'high';
+  pctx.drawImage(bmp, x * k, y * k, cw * k, ch * k, 0, 0, tw, th);
+  bmp.close();
+  const img = pctx.getImageData(0, 0, tw, th);
+  const px = img.data;
+  const tmask = new Float32Array(tw * th);
+  for (let row = 0; row < th; row++) {
+    const sy = y + ((row + 0.5) * ch) / th - 0.5;
+    for (let col = 0; col < tw; col++) tmask[row * tw + col] = sampleMask(mask, width, height, x + ((col + 0.5) * cw) / tw - 0.5, sy);
+  }
+  // Background pixels take the nearest product colour along their row, so the outline and the
+  // side walls do not pick up the backdrop.
+  for (let row = 0; row < th; row++) {
+    let firstIn = -1;
+    for (let col = 0; col < tw; col++) {
+      if (tmask[row * tw + col] > 0.5) {
+        firstIn = col;
+        break;
+      }
+    }
     if (firstIn < 0) continue;
-    for (let col = 0; col < cw; col++) {
-      const inside = mask[(y + row) * width + x + col] > 0.5;
-      const o = (row * cw + col) * 4;
-      if (inside) last = col;
+    let last = -1;
+    for (let col = 0; col < tw; col++) {
+      const o = (row * tw + col) * 4;
+      if (tmask[row * tw + col] > 0.5) last = col;
       else {
-        const src = ((row * cw + (last >= 0 ? last : firstIn)) * 4) | 0;
+        const src = (row * tw + (last >= 0 ? last : firstIn)) * 4;
         px[o] = px[src];
         px[o + 1] = px[src + 1];
         px[o + 2] = px[src + 2];
       }
     }
   }
-  tctx.putImageData(crop, 0, 0);
-  const texBytes = new Uint8Array(await (await canvasBlob(tex, 'image/jpeg', 0.9)).arrayBuffer());
+  smoothOutlineBand(px, tmask, tw, th);
+  const backPx = buildBackTexture(px, tmask, tw, th);
+  const atlas = document.createElement('canvas');
+  atlas.width = tw * 2;
+  atlas.height = th;
+  const actx = atlas.getContext('2d')!;
+  actx.putImageData(img, 0, 0);
+  actx.putImageData(new ImageData(new Uint8ClampedArray(backPx), tw, th), tw, 0);
+  const texBytes = new Uint8Array(await (await canvasBlob(atlas, 'image/jpeg', 0.92)).arrayBuffer());
 
-  const glb = writeGlb(mesh, { bytes: texBytes, mimeType: 'image/jpeg' }, {
-    roughness: 0.5,
-    extras: { spin3d: { method: 'relief', models: [MODELS.cutout.id, MODELS.depth.id], note: 'Front from the photo; back mirrored.' } },
-  });
+  const m = mesh.metrics;
+  const info = {
+    method: 'relief',
+    version: 2,
+    models: [MODELS.cutout.id, MODELS.depth.id],
+    shape: m.shape,
+    thicknessRatio: Math.round(m.thicknessRatio * 1000) / 1000,
+    size: m.size.map((v) => Math.round(v * 1000) / 1000),
+    depthAgreement: Math.round(m.depthAgreement * 100) / 100,
+    triangles: m.triangles,
+    texture: [tw * 2, th],
+    mask: { filledHoles: refined.filledHoles, addedFromKey: refined.addedFromKey, plainBackdrop: refined.plainBackdrop },
+    observed: 'front (from the photo)',
+    inferred: 'back and hidden sides: volume inflated from the outline, colours carried over without text or logos',
+  };
+  const glb = writeGlb(mesh, { bytes: texBytes, mimeType: 'image/jpeg' }, { roughness: 0.45, extras: { spin3d: info } });
   progress('Done', 1);
-  sendResult(id, glb, 'model/gltf-binary', { method: 'relief', triangles: mesh.indices.length / 3 });
+  sendResult(id, glb, 'model/gltf-binary', info);
+}
+
+function sampleMask(mask: Float32Array, w: number, h: number, x: number, y: number) {
+  const x0 = Math.max(0, Math.min(w - 1, Math.floor(x)));
+  const y0 = Math.max(0, Math.min(h - 1, Math.floor(y)));
+  const x1 = Math.min(w - 1, x0 + 1);
+  const y1 = Math.min(h - 1, y0 + 1);
+  const fx = Math.max(0, Math.min(1, x - x0));
+  const fy = Math.max(0, Math.min(1, y - y0));
+  const a = mask[y0 * w + x0] * (1 - fx) + mask[y0 * w + x1] * fx;
+  const b = mask[y1 * w + x0] * (1 - fx) + mask[y1 * w + x1] * fx;
+  return a * (1 - fy) + b * fy;
 }
 
 // ---------- Hugging Face Spaces ----------
@@ -225,7 +277,24 @@ async function runSpace(id: string, call: SpaceCall, image: string, token: strin
     throw new Failure(c.code === 'failed' ? 'unavailable' : c.code, c.message);
   }
   checkAbort(id);
-  const file = handle_file(blob);
+  if (call.session) await client.predict(call.session, {}).catch(() => undefined);
+  let input: Blob = blob;
+  if (call.preprocess) {
+    progress('Preparing the photo on the free GPU', 0.04);
+    try {
+      const pre = (await client.predict(call.preprocess.endpoint, { [call.preprocess.arg]: handle_file(blob) })) as { data: unknown[] };
+      const f = pre.data?.[0] as { url?: string } | undefined;
+      if (!f?.url) throw new Error('no image');
+      const r = await fetch(f.url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      input = await r.blob();
+    } catch (e) {
+      const c = classifySpaceError(e instanceof Error ? e.message : String(e), hasToken);
+      throw new Failure(c.code, c.message);
+    }
+    checkAbort(id);
+  }
+  const file = handle_file(input);
   const args = Array.isArray(call.args) ? call.args.map((v) => (v === IMAGE ? file : v)) : Object.fromEntries(Object.entries(call.args).map(([k, v]) => [k, v === IMAGE ? file : v]));
   const job = client.submit(call.endpoint, args as Record<string, unknown>);
   const started = Date.now();
@@ -264,15 +333,25 @@ async function runSpace(id: string, call: SpaceCall, image: string, token: strin
   const res = await fetch(out.url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
   if (!res.ok) throw new Failure('unavailable', `Could not download the result (HTTP ${res.status}).`);
   const bytes = new Uint8Array(await res.arrayBuffer());
+  let output: Uint8Array = bytes;
+  let reprojection: Record<string, unknown> | undefined;
   if (expect === 'glb') {
     const ok = bytes.length > 20 && new DataView(bytes.buffer).getUint32(0, true) === 0x46546c67;
     if (!ok) throw new Failure('failed', 'The free model did not return a valid GLB file.');
+    progress('Sharpening the front with your photo', 0.98);
+    try {
+      const r = await reprojectPhoto(bytes, blob);
+      output = r.glb;
+      reprojection = { applied: r.applied, overlap: Math.round(r.iou * 100) / 100, ...(r.reason ? { reason: r.reason } : {}) };
+    } catch (e) {
+      reprojection = { applied: false, reason: e instanceof Error ? e.message : String(e) };
+    }
   } else {
     const ok = bytes.length > 12 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp';
     if (!ok) throw new Failure('failed', 'The free model did not return a valid MP4 file.');
   }
   progress('Done', 1);
-  sendResult(id, bytes, expect === 'glb' ? 'model/gltf-binary' : 'video/mp4', { space: call.space, seconds: Math.round((Date.now() - started) / 1000) });
+  sendResult(id, output, expect === 'glb' ? 'model/gltf-binary' : 'video/mp4', { space: call.space, seconds: Math.round((Date.now() - started) / 1000), ...(reprojection ? { reprojection } : {}) });
 }
 
 // ---------- Dispatch ----------
@@ -284,7 +363,7 @@ async function handle(msg: ToFreeAi) {
   }
   const { id } = msg;
   try {
-    if (msg.type === 'relief') await relief(id, msg.req.image, msg.req.detail);
+    if (msg.type === 'relief') await relief(id, msg.req.image, msg.req.detail, msg.req.shape);
     else if (msg.type === 'space3d') await runSpace(id, space3DCall(msg.req), msg.req.image, msg.req.token, 'glb');
     else if (msg.type === 'spaceVideo') await runSpace(id, spaceVideoCall(msg.req), msg.req.image, msg.req.token, 'mp4');
   } catch (e) {

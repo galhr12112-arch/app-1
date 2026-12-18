@@ -107,6 +107,7 @@ These paths run natively and could not be exercised in CI:
 - [ ] Generate 3D → "Free · On this device" (relief): finishes and opens in the studio.
 - [ ] Generate 3D → "Free · AI GPU (360°)": consent dialog shows; after allowing, it either produces a model or shows the real "quota / busy" message (never a fake model).
 - [ ] Video → Render from 3D → Download MP4 / Share sheet; AI video shows consent first.
+- [ ] Studio → Video → Direct a commercial: the live preview plays (WebView), styles and shot edits update it, a 1080p render finishes with its QC report, plays, and shares / saves to Photos. With a photo card, the screen asks for a 3D model and "Use in commercial" returns to it.
 - [ ] Library, Dashboard, Profile, Roadmap, Privacy policy and Help links open.
 - [ ] Cloud mode only: sign up, sign in, sync, Delete account (the account and its files are gone, and the app returns to sign-in).
 
@@ -146,7 +147,10 @@ If you ship without Supabase, you can drop the email row; keep "Photos or Videos
 
 ## 8. Known limitations at release
 
-- The free 360° GPU and AI video engines depend on Hugging Face ZeroGPU quotas per IP address and can be busy. The app reports this honestly, and the on-device relief always works.
+- The free 360° GPU and AI video engines depend on Hugging Face ZeroGPU quotas per IP address and can be busy. The app reports this honestly, and the on-device 3D model always works.
+- One photo cannot show a product's back. On-device models infer it (smooth, no text); TRELLIS generates it (text there is not readable). Commercials keep to the photographed side by default and QC reports this.
+- Cinematic commercials render frame by frame on the device. On a phone GPU a 15 s 1080p Standard-quality render takes minutes; the live preview runs in real time at preview resolution without motion blur. The commercial preview and export on iOS/Android run in a WebView (WebGL 2 + WebCodecs, iOS 16.4+) and were not run on a physical device.
+- The commercial "director" is a deterministic rule-based planner (style, category, product proportions), not a language model.
 - Native-only paths (WebView AI page, camera, share sheet, `expo-gl` viewport) were type-checked and bundled for iOS but not run on a physical iPhone. See §6.
 - `npm audit --omit=dev` reports 3 moderate advisories (`minimatch`, via Expo's build-time fingerprint tool). They are not shipped in the app bundle, and the suggested "fix" downgrades Expo, so it was not applied.
 - Depth of field renders on web; on iOS the setting is saved but not rendered yet (shown as Planned on the Roadmap).

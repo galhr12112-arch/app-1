@@ -8,13 +8,17 @@ import { colors, radii, spacing } from '@/theme';
 
 import { Group, Note } from '../controls/Row';
 
-export function VideoPanel({ project, dirty, onCreate }: { project: Project; dirty: boolean; onCreate: () => void }) {
+export function VideoPanel({ project, dirty, onCreate, onCommercial }: { project: Project; dirty: boolean; onCreate: () => void; onCommercial: () => void }) {
   const videos = project.assets.videos;
   return (
     <View style={{ gap: spacing.lg }}>
-      <Group title="CREATE VIDEO">
-        <Button label={dirty ? 'Save & create video' : 'Create video'} icon="video" size="md" onPress={onCreate} testID="studio-create-video" />
-        <Note>Render a real MP4 from this 3D scene (360° spin, cinematic moves, close-ups) in 9:16, 1:1 or 16:9, or generate an AI video from a frame of it.</Note>
+      <Group title="CINEMATIC COMMERCIAL">
+        <Button label={dirty ? 'Save & direct a commercial' : 'Direct a commercial'} icon="film" size="md" onPress={onCommercial} testID="studio-create-commercial" />
+        <Note>A planned multi-shot advert (opening, reveal, close-ups, showcase, hero shot) in one of five styled sets, with its own lighting, effects, depth of field and motion blur. Preview it live, edit the shots, then export 1080p MP4.</Note>
+      </Group>
+      <Group title="SIMPLE VIDEO">
+        <Button label={dirty ? 'Save & create video' : 'Create video'} icon="video" size="md" variant="secondary" onPress={onCreate} testID="studio-create-video" />
+        <Note>One camera move of this studio scene (spin, orbit, close-up) as an MP4, or an AI video generated from a frame of it.</Note>
       </Group>
       <Group title={`VIDEOS (${videos.length})`}>
         {videos.length === 0 ? <Note>No videos yet.</Note> : null}

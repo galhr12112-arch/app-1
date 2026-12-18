@@ -30,6 +30,7 @@ npm run build:renderer   # after changing the 3D engine: rebuilds the mobile vid
 - `src/components/studio/controls`, `panels` — sliders, colour picker, and the Product / Material / Light / Camera / Animate panels
 - `src/components` — UI kit, project components
 - `src/features/ai`, `src/app/generate/[id].tsx` — AI client for the `ai-generate` function, job polling and syncing, photo cropping
+- `src/features/commercial`, `src/app/commercial/[id].tsx`, `src/components/commercial` — cinematic commercial engine (director, evaluator, stage sets, frame pipeline, quality control, live preview player)
 - `src/features/video`, `src/app/video/[id].tsx` — offscreen 3D-to-video renderer (`renderScene.tsx`), camera shots, social formats, export; `webview/` holds the mobile renderer page
 - `supabase/functions` — the `ai-generate` Edge Function and provider adapters (`_shared/providers`)
 - `supabase/migrations` — tables, RLS and storage policies
@@ -51,8 +52,8 @@ Every AI feature has a free path that needs no SPIN3D backend, no account, no pa
 
 | Feature | Free engine | Where it runs | Licence |
 |---|---|---|---|
-| 3D model, 360° | **TRELLIS.2** (Microsoft); fallbacks **Hunyuan3D 2**, **Stable Fast 3D** | Public Hugging Face Spaces on free ZeroGPU, called directly from the user's device (`@gradio/client`) | MIT · Tencent Hunyuan Community (excludes EU/UK/South Korea) · Stability AI Community |
-| 3D model, 2.5D relief | **ORMBG** background removal + **Depth Anything V2 Small** depth, turned into a closed textured GLB by `src/features/free/relief.ts` | Entirely on the device (transformers.js + ONNX Runtime WebAssembly); ~70 MB of models downloaded once from huggingface.co and cached | Apache-2.0 (both models) |
+| 3D model, 360° | **TRELLIS** (Microsoft, community Space: works without an account); then **TRELLIS.2**, **Hunyuan3D 2**, **Stable Fast 3D** when their Spaces accept the request. The generated texture is then re-projected from the original photo for a sharp front (`page/reproject.ts`) | Public Hugging Face Spaces on free ZeroGPU, called directly from the user's device (`@gradio/client`) | MIT · Tencent Hunyuan Community (excludes EU/UK/South Korea) · Stability AI Community |
+| 3D model, on device | **ORMBG** background removal + **Depth Anything V2 Small** depth, turned into a closed volumetric GLB by `src/features/free/relief.ts` | Entirely on the device (transformers.js + ONNX Runtime WebAssembly); ~70 MB of models downloaded once from huggingface.co and cached | Apache-2.0 (both models) |
 | AI video | **LTX-Video** (Lightricks, distilled) image-to-video from a frame rendered from the 3D scene | Public Hugging Face Space on free ZeroGPU | LTX-Video Open Weights License |
 | 3D-to-video MP4 | SPIN3D's own renderer (unchanged) | On the device | — |
 
@@ -66,6 +67,25 @@ How it is built: one self-contained page (`src/features/free/page/entry.ts`, bui
 - **Tested here:** relief generation end-to-end in the web app (GLB built, saved, loaded in the studio) and the Space calls up to the Space's quota answer. This build machine's shared IP has no free GPU allowance left, so a finished TRELLIS.2 model was not produced here (an LTX-Video clip was, earlier, from the same Space API). The iOS/Android WebView path builds but was not run on a device.
 
 The paid fal.ai / Meshy backend below stays optional; its engines only appear in the app once it is deployed and configured.
+
+### Why products used to look flat, and what changed
+
+The studio's default product for a photo is the **card** form: a 5 mm slab with the photo printed on it. Every video before this change was that card with the camera moving around it (edge-on it all but disappears), and the old on-device relief was a constant-thickness extrusion with a mirrored back. Now:
+
+- **TRELLIS (free GPU)** returns a full 360° textured mesh. Its own preprocessing (background removal and crop) is used, since raw photos produce a background slab. The front of its blurry generated texture is then replaced by the photo itself: the model's silhouette is aligned to the photo (IoU ≥ 0.82 required, otherwise skipped with a reason) and the photo is baked into the texture where the surface faces the camera.
+- **On device:** the cut-out is cleaned (holes filled, plain backdrops keyed); the silhouette is inflated into a body with round cross-sections (a Poisson solve), shaped as round / soft / boxy / flat (auto-chosen from how well the depth estimate agrees) and detailed by Depth Anything V2. The photo goes on the front; the back is **inferred** (smooth volume, the product's colours, no text). The GLB records what was observed and what was inferred (`asset.extras.spin3d`).
+- A single photo cannot show the back. Neither engine pretends otherwise: the app labels on-device models "3D · inferred back", the commercial QC reports hidden sides, and commercials keep to the photographed side unless "Show generated back" is turned on.
+
+## Cinematic commercials
+
+`src/features/commercial` renders planned, multi-shot product adverts from the 3D product, frame by frame, to H.264 MP4 (mediabunny / WebCodecs; FFmpeg is not needed because the browser and WebView encode H.264 themselves).
+
+- **Director** (`director.ts`): a deterministic, rule-based planner (not a language model). It builds the story from beats (6 s: opening, reveal, detail, hero; 15 s: opening 0–3 s, reveal 3–6 s, two detail close-ups 6–10 s, showcase 10–13 s, hero 13–15 s; up to 30 s) and chooses camera moves, product animation, lighting cues and transitions from the style, the product category and the product's measured proportions (tall / wide / flat / compact decide where the close-ups go). A seed gives variations.
+- **Independent layers per shot:** camera (keyframed start and end poses: orbit angle, height, distance, lens, focus point, roll; moves: orbit, dolly in/out, crane, macro, track, push, locked-off), product animation (turn, float, tilt, rise, spin, settle to front), lighting cues (fade up, light sweep, rim reveal, pulse, flash hits), environment (backdrop level, reflections, tech scan ring), effects (particles, light streaks), material (reflection boost on close-ups) and transitions (cut, crossfade, dip to black, flash, whip pan). Slow motion is a per-shot speed ramp.
+- **Five sets** (`stage.ts`), each its own composition: Luxury (black podium with gold ring, light shaft, mirror floor, dust), Technology (mirror floor, scanning grid, light streaks, cool rims), Cosmetic (pastel cove, three podiums, floating pearls, bokeh), Fashion (colour-blocked panels, hard key light, Dutch angles), Minimal (white cove and plinth, soft shadows).
+- **Frame pipeline** (`pipeline.ts`): HDR scene with 4× MSAA and depth → depth-aware depth of field → motion blur by sub-frame accumulation (180° shutter) and crossfades → bloom → filmic tone mapping, grade, vignette, grain, dips and flashes. The live preview uses the same pipeline without sub-frames.
+- **Quality control** (`qc.ts`): before rendering, product depth (a photo card or paper-thin model blocks the render with a "Build 3D model" action), textures, proportions, hidden sides, camera clipping and framing along the whole path; after encoding, the MP4 is decoded again and checked for size and aspect ratio, frame count, duration, black frames, frozen motion and exposure.
+- **Formats:** 9:16, 1:1, 16:9 at 720p or 1080p, 30 or 60 fps, Draft / Standard / High motion blur. On iOS/Android the preview and the export run in a WebView with the same code (`webview/entry.tsx`; rebuild with `npm run build:renderer`).
 
 ## AI generation & video (Phase 3)
 
