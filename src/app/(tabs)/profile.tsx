@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { useToast } from '@/components/feedback/Toast';
@@ -14,14 +14,15 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { useHfToken } from '@/features/free/hfToken';
 import { usePreferences } from '@/features/preferences/PreferencesProvider';
 import { useProjects } from '@/features/projects/ProjectsProvider';
+import { LEGAL_URLS } from '@/lib/config';
 import { errorMessage } from '@/lib/errors';
 import { colors, gradients, radii, spacing } from '@/theme';
 
-type Confirm = 'signOut' | 'deleteAll' | null;
+type Confirm = 'signOut' | 'deleteAll' | 'deleteAccount' | null;
 const RENDER_QUALITIES = ['performance', 'balanced', 'high'] as const;
 
 export default function Profile() {
-  const { session, signOut, cloudAvailable } = useAuth();
+  const { session, signOut, cloudAvailable, deleteAccount } = useAuth();
   const { prefs, update } = usePreferences();
   const { projects, removeAll } = useProjects();
   const toast = useToast();
@@ -149,10 +150,15 @@ export default function Profile() {
           onPress={() => setConfirm('deleteAll')}
           testID="profile-delete-all"
         />
+        {isCloud ? (
+          <Row icon="user-x" label="Delete account" detail="Permanently deletes your account, projects and files" destructive onPress={() => setConfirm('deleteAccount')} testID="profile-delete-account" />
+        ) : null}
       </Section>
 
       <Section title="About" delay={240}>
         <Row icon="map" label="Roadmap" detail="What works today and what’s next" onPress={() => router.push('/roadmap')} testID="profile-roadmap" />
+        <Row icon="shield" label="Privacy policy" onPress={() => void Linking.openURL(LEGAL_URLS.privacy)} testID="profile-privacy" />
+        <Row icon="life-buoy" label="Help & support" onPress={() => void Linking.openURL(LEGAL_URLS.support)} testID="profile-support" />
         <Row icon="play-circle" label="Replay introduction" onPress={() => update({ onboardingComplete: false })} testID="profile-replay-onboarding" />
         <Row icon="info" label="Version" right={<AppText variant="caption" tone="muted">{Constants.expoConfig?.version ?? '1.0.0'}</AppText>} />
       </Section>
@@ -175,6 +181,16 @@ export default function Profile() {
         loading={busy}
         onCancel={() => setConfirm(null)}
         onConfirm={() => run(removeAll, 'All projects deleted')}
+      />
+      <ConfirmDialog
+        visible={confirm === 'deleteAccount'}
+        title="Delete your account?"
+        message="This permanently deletes your SPIN3D account, every project, photo, 3D model and video stored in it. This can’t be undone."
+        confirmLabel="Delete account"
+        destructive
+        loading={busy}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => run(deleteAccount, 'Account deleted')}
       />
     </Screen>
   );

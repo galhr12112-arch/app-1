@@ -17,6 +17,7 @@ import { cropToJpeg } from '@/features/ai/crop';
 import { setPendingModel } from '@/features/ai/pendingModel';
 import { sourceFileName } from '@/features/ai/sync';
 import { useGenerationJobs } from '@/features/ai/useGenerationJobs';
+import { useThirdPartyAiConsent } from '@/features/free/consent';
 import { useHfToken } from '@/features/free/hfToken';
 import { FREE_MODEL_LABELS } from '@/features/free/labels';
 import { FreeAiError, type FreeAiProgress, type FreeEngine3D } from '@/features/free/protocol';
@@ -55,6 +56,7 @@ function GenerateModel({ project }: { project: Project }) {
   const { putFile, updateAssets } = useProjects();
   const free = useFreeAi();
   const hf = useHfToken();
+  const consent = useThirdPartyAiConsent();
   const [engine, setEngine] = useState<Engine>('free-gpu');
   const [freeModel, setFreeModel] = useState<FreeEngine3D>('trellis2');
   const [fallback, setFallback] = useState(true);
@@ -111,6 +113,7 @@ function GenerateModel({ project }: { project: Project }) {
   const generateFree = async (which: Engine, only?: FreeEngine3D) => {
     if (!photo || !crop) return;
     setFreeFailure(null);
+    if (which !== 'relief' && !(await consent.ensure())) return;
     const controller = new AbortController();
     abort.current = controller;
     try {
@@ -165,6 +168,7 @@ function GenerateModel({ project }: { project: Project }) {
   const generate = async () => {
     if (!photo || !crop) return;
     if (engine !== 'cloud') return generateFree(engine);
+    if (!(await consent.ensure('cloud'))) return;
     try {
       setSubmitting('crop');
       const cropped = await cropPhoto();
@@ -223,6 +227,7 @@ function GenerateModel({ project }: { project: Project }) {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.column}>
             {free.element}
+            {consent.dialog}
             {engine === 'cloud' ? <AiStatusNotice cloud={ai.cloud} error={ai.error} providers={ai.providers} kind="model" onRetry={() => void ai.reload()} /> : null}
 
             <Group title="1 · PHOTO">

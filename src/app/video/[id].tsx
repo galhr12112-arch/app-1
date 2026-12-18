@@ -14,6 +14,7 @@ import { AmbientBackground, AppText, Button, EmptyState, IconButton, TextField }
 import { VideoPreview } from '@/components/video/VideoPreview';
 import { frameFileName } from '@/features/ai/sync';
 import { useGenerationJobs } from '@/features/ai/useGenerationJobs';
+import { useThirdPartyAiConsent } from '@/features/free/consent';
 import { useHfToken } from '@/features/free/hfToken';
 import { FreeAiError, type FreeAiProgress } from '@/features/free/protocol';
 import { saveFreeVideo } from '@/features/free/save';
@@ -64,6 +65,7 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
   const ai = useGenerationJobs(project.id, 'video');
   const free = useFreeAi();
   const hf = useHfToken();
+  const consent = useThirdPartyAiConsent();
   const [aiEngine, setAiEngine] = useState<AiEngine>('free');
   const [freeSeconds, setFreeSeconds] = useState(3);
   const [freeRun, setFreeRun] = useState<FreeAiProgress | null | undefined>(undefined);
@@ -147,6 +149,7 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
   };
 
   const generateAi = async () => {
+    if (!(await consent.ensure('cloud'))) return;
     setProgress(0);
     try {
       setPhase('Rendering start frame…');
@@ -170,6 +173,7 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
 
   /** Free AI video: LTX-Video on a free Hugging Face GPU animates a frame rendered from the scene. */
   const generateFree = async () => {
+    if (!(await consent.ensure())) return;
     const ctrl = new AbortController();
     abort.current = ctrl;
     setFreeFailure(null);
@@ -247,6 +251,7 @@ function VideoStudio({ project, initialVideo }: { project: Project; initialVideo
       <AmbientBackground />
       {renderer.element}
       {free.element}
+      {consent.dialog}
       <SafeAreaView edges={['top', 'bottom']} style={styles.root}>
         <View style={styles.header}>
           <IconButton icon="chevron-left" accessibilityLabel="Back" onPress={goBack} testID="video-back" />

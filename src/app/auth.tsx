@@ -63,7 +63,7 @@ export default function AuthScreen() {
         <Animated.View entering={FadeInDown.duration(400)} style={styles.hero}>
           <Logo size={34} />
           <AppText variant="title" style={{ marginTop: spacing.xl }}>
-            {mode === 'signIn' ? 'Welcome back to\nyour studio.' : 'Create your\nstudio account.'}
+            {!cloudAvailable ? 'Your studio\nis ready.' : mode === 'signIn' ? 'Welcome back to\nyour studio.' : 'Create your\nstudio account.'}
           </AppText>
           <AppText variant="body" tone="secondary">
             {cloudAvailable
@@ -150,11 +150,10 @@ export default function AuthScreen() {
             <Card style={{ gap: spacing.sm }}>
               <View style={styles.noticeRow}>
                 <Feather name="hard-drive" size={18} color={colors.cyan} />
-                <AppText variant="subheading">On-device mode</AppText>
+                <AppText variant="subheading">Private by design</AppText>
               </View>
               <AppText variant="caption" tone="secondary">
-                Cloud accounts aren’t configured in this build. Everything you create stays on this device. Add
-                Supabase keys to the app’s environment to enable sign-in and sync.
+                No account and no sign-up. Your photos, 3D scenes and videos are stored only on this device, and the free on-device AI works without uploading anything.
               </AppText>
             </Card>
           </Animated.View>

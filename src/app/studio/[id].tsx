@@ -279,7 +279,11 @@ function StudioEditor({ project }: { project: Project }) {
           </Pressable>
           <IconButton icon="corner-up-left" accessibilityLabel="Undo" size={36} tone="plain" disabled={!studio.canUndo} onPress={studio.undo} testID="studio-undo" />
           <IconButton icon="corner-up-right" accessibilityLabel="Redo" size={36} tone="plain" disabled={!studio.canRedo} onPress={studio.redo} testID="studio-redo" />
-          <Button label={studio.dirty ? 'Save' : 'Saved'} size="sm" variant={studio.dirty ? 'primary' : 'secondary'} loading={studio.saving} disabled={!studio.dirty} onPress={() => void save()} style={styles.save} testID="studio-save" />
+          {studio.dirty || studio.saving ? (
+            <Button label="Save" size="sm" loading={studio.saving} disabled={!studio.dirty} onPress={() => void save()} style={styles.save} testID="studio-save" />
+          ) : (
+            <IconButton icon="check-circle" accessibilityLabel="All changes saved" size={36} tone="plain" disabled onPress={() => undefined} testID="studio-save" />
+          )}
           <IconButton icon="more-horizontal" accessibilityLabel="Project actions" size={36} tone="plain" onPress={() => actions.open(project)} testID="studio-more" />
         </View>
 

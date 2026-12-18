@@ -67,7 +67,7 @@ export function ProductPanel({ studio, hasPhoto, busy, onPick, models, modelErro
             })}
           </View>
         ) : (
-          <Note>Turn your product photo into a real textured 3D model with AI (TRELLIS.2, Hunyuan3D or Meshy), or import a GLB.</Note>
+          <Note>Turn your product photo into a 3D model with free AI (a full 360° model on a free GPU, or a 2.5D relief made on this device), or import a GLB.</Note>
         )}
         {modelError && p.form === 'model' ? (
           <AppText variant="caption" tone="danger" testID="model-error">

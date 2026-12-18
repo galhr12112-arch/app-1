@@ -109,3 +109,10 @@ The script creates a temporary "AI backend check" project, uploads the photo, ru
 
 Implemented: onboarding, email auth (Supabase) or on-device mode, project create / rename / delete / search / sort, photo upload (library or camera), and a 3D turntable preview of the photo.
 Payments, subscriptions and pricing plans are out of scope until Phase 4.
+
+## Production readiness (Phase 4)
+
+- **App Store compliance:** in-app account deletion (Profile → Delete account, `supabase/functions/delete-account`), consent before any photo is sent to a third-party AI (`src/features/free/consent.tsx`), privacy manifest, export-compliance key, privacy policy and support pages in `public/legal/`.
+- **Security:** the app refuses service-role / `sb_secret_` keys (`isPublicSupabaseKey`), RLS on every table and on storage, and functions verify the JWT and project ownership.
+- **Resilience:** a root error boundary (`src/components/feedback/AppErrorScreen.tsx`) replaces a crash with a recovery screen.
+- **Release:** real app icons and splash, `eas.json` with remote build numbers, 6.9-inch screenshots in `store/screenshots/`. See **[RELEASE.md](RELEASE.md)** for the build, submit and metadata steps.

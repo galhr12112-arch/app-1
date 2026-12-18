@@ -20,6 +20,8 @@ interface AuthContextValue {
   signUp(email: string, password: string): Promise<{ needsConfirmation: boolean }>;
   continueOnDevice(): Promise<void>;
   signOut(): Promise<void>;
+  /** Permanently deletes the cloud account and all its projects and files (server-side). */
+  deleteAccount(): Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -82,6 +84,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCloud(null);
   }, [cloud]);
 
+  const deleteAccount = useCallback(async () => {
+    if (!cloud || !supabase) throw new Error('No cloud account is signed in.');
+    const { data, error } = await supabase.functions.invoke('delete-account', { body: { confirm: 'DELETE' } });
+    if (error) {
+      let message = 'Your account could not be deleted. Check your connection and try again.';
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const body = (await ctx.json().catch(() => null)) as { error?: { message?: string } } | null;
+        if (body?.error?.message) message = body.error.message;
+      } else if (error.name === 'FunctionsRelayError' || error.name === 'FunctionsFetchError') {
+        message = 'The account service is not reachable. Check your connection and try again.';
+      }
+      throw new Error(message);
+    }
+    if (!(data as { deleted?: boolean } | null)?.deleted) throw new Error('Your account could not be deleted. Please try again.');
+    // The user no longer exists on the server; clear the local session only.
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    await AsyncStorage.removeItem(LOCAL_MODE_KEY);
+    setLocalMode(false);
+    setCloud(null);
+  }, [cloud]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       isLoading,
@@ -92,8 +116,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signUp,
       continueOnDevice,
       signOut,
+      deleteAccount,
     }),
-    [isLoading, cloud, localMode, signIn, signUp, continueOnDevice, signOut],
+    [isLoading, cloud, localMode, signIn, signUp, continueOnDevice, signOut, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

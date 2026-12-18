@@ -67,3 +67,18 @@ it('maps mime types to file extensions', () => {
   expect(extensionForMime('image/jpeg')).toBe('jpg');
   expect(extensionForMime('application/octet-stream')).toBe('jpg');
 });
+
+describe('public Supabase key guard', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { isPublicSupabaseKey } = require('@/lib/config') as typeof import('@/lib/config');
+  const jwt = (payload: object) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+  it('accepts anon and publishable keys', () => {
+    expect(isPublicSupabaseKey(jwt({ role: 'anon', iss: 'supabase' }))).toBe(true);
+    expect(isPublicSupabaseKey('sb_publishable_abcdefghijklmnopqrstuvwxyz')).toBe(true);
+  });
+  it('rejects service-role and secret keys', () => {
+    expect(isPublicSupabaseKey(jwt({ role: 'service_role', iss: 'supabase' }))).toBe(false);
+    expect(isPublicSupabaseKey('sb_secret_abcdefghijklmnopqrstuvwxyz')).toBe(false);
+    expect(isPublicSupabaseKey('')).toBe(false);
+  });
+});

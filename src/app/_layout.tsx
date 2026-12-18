@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AppErrorScreen } from '@/components/feedback/AppErrorScreen';
 import { ToastProvider } from '@/components/feedback/Toast';
 import { AuthProvider, useAuth } from '@/features/auth/AuthProvider';
 import { PreferencesProvider, usePreferences } from '@/features/preferences/PreferencesProvider';
@@ -17,6 +18,9 @@ import { ProjectsProvider } from '@/features/projects/ProjectsProvider';
 import { colors } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+/** Expo Router renders this when any screen throws during rendering. */
+export const ErrorBoundary = AppErrorScreen;
 
 const navTheme: Theme = {
   ...DarkTheme,
